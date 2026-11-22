@@ -51,7 +51,7 @@ const workShiftService = {
         const result = await workShiftRepository.findOne(id);
         if (!result) throw new NotFoundException("Ca làm việc không tồn tại");
         const { page, limit, offset } = parsePagination(query);
-        const data = await workShiftRepository.getUserWorkShift({
+        let data = await workShiftRepository.getUserWorkShift({
             id,
             limit,
             offset,
@@ -59,6 +59,7 @@ const workShiftService = {
         if (!data) {
             throw new AppError("Lỗi hệ thống");
         }
+        data.map((item) => delete item.passwordHash);
         return formatPaginated(data, data.length, page, limit);
     },
 

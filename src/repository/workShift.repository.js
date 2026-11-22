@@ -19,8 +19,8 @@ const workShiftRepository = {
     },
 
     deleteWorkShift: async (id) => {
-        const workShifts = await db.orm.public.WorkShifts.where({
-            specialtyId: Number(id),
+        const workShifts = await db.orm.public.UserShifts.where({
+            shiftId: Number(id),
         }).first();
         if (workShifts) {
             return false;
@@ -31,14 +31,16 @@ const workShiftRepository = {
     },
 
     getUserWorkShift: async ({ id, limit, offset }) => {
-        const Users = await db.orm.public.WorkShifts.where({ id: Number(id) })
-            .include("userShifts", (p) => p.include("user"))
+        const Users = await db.orm.public.UserShifts.where({
+            shiftId: Number(id),
+        })
+            .include("user")
             .limit(limit)
             .offset(offset)
             .all();
         return (
-            workShift?.userShifts?.map((item) => {
-                return item;
+            Users?.map((item) => {
+                return item.user;
             }) || []
         );
     },
