@@ -2,6 +2,16 @@ import { responseSuccess } from "../common/helpers/response.helper.js";
 import locationService from "../services/location.service.js";
 
 const locationController = {
+    getList: async (req, res, next) => {
+        try {
+            const data = await locationService.getList();
+            const resData = responseSuccess(data);
+            res.status(resData.statusCode).json(resData);
+        } catch (error) {
+            next(error);
+        }
+    },
+
     getTree: async (req, res, next) => {
         try {
             const data = await locationService.getTree();
@@ -12,9 +22,9 @@ const locationController = {
         }
     },
 
-    getList: async (req, res, next) => {
+    getById: async (req, res, next) => {
         try {
-            const data = await locationService.getFlatList();
+            const data = await locationService.getById(req.params.id);
             const resData = responseSuccess(data);
             res.status(resData.statusCode).json(resData);
         } catch (error) {
@@ -39,6 +49,16 @@ const locationController = {
                 req.body,
             );
             const resData = responseSuccess(data, "Cập nhật vị trí thành công");
+            res.status(resData.statusCode).json(resData);
+        } catch (error) {
+            next(error);
+        }
+    },
+
+    delete: async (req, res, next) => {
+        try {
+            const data = await locationService.deleteLocation(req.params.id);
+            const resData = responseSuccess("Xóa vị trí thành công");
             res.status(resData.statusCode).json(resData);
         } catch (error) {
             next(error);

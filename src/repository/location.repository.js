@@ -18,6 +18,25 @@ const locationRepository = {
             data,
         );
     },
+
+    checkLocation: async (id) => {
+        const childrenLocation = await db.orm.public.Locations.where({
+            parentId: Number(id),
+        }).first();
+        if (childrenLocation) {
+            return childrenLocation;
+        }
+        const assetLocation = await db.orm.public.Assets.where({
+            locationId: Number(id),
+        }).first();
+        if (assetLocation) {
+            return assetLocation;
+        }
+        return false;
+    },
+    delete: async (id) => {
+        return await db.orm.public.Locations.where({ id: Number(id) }).delete();
+    },
 };
 
 export default locationRepository;

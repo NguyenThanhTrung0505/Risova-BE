@@ -16,6 +16,7 @@ import uploadRouter from "./upload.router.js";
 import verifyToken from "../common/helpers/verify.helper.js";
 import specialtiesRouter from "./specialties.router.js";
 import workShiftRouter from "./workShift.router.js";
+import failureCodeRouter from "./failureCode.router.js";
 
 const rootRouter = express.Router();
 
@@ -24,11 +25,12 @@ rootRouter.use("/auth", authRouter);
 
 rootRouter.use(verifyToken);
 rootRouter.use("/", dashboardRouter); // /dashboard, /summary, /search
-rootRouter.use("/users", userRouter);
-rootRouter.use("/specialties", specialtiesRouter);
-rootRouter.use("/work-shifts", workShiftRouter);
+rootRouter.use("/users", userRouter); //done
+rootRouter.use("/specialties", specialtiesRouter); //done
+rootRouter.use("/work-shifts", workShiftRouter); //done
+rootRouter.use("/locations", locationRouter); //done
+rootRouter.use("/failure-codes", failureCodeRouter); //done
 // rootRouter.use("/meta", metaRouter);
-rootRouter.use("/locations", locationRouter);
 rootRouter.use("/assets", assetRouter);
 rootRouter.use("/inventory", inventoryRouter);
 rootRouter.use("/work-orders", workOrderRouter);
