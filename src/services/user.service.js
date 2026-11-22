@@ -1,6 +1,6 @@
 import bcrypt from "bcrypt";
 import userRepository from "../repository/user.repository.js";
-import { AppError } from "../common/helpers/error.helper.js";
+import { AppError, NotFoundException } from "../common/helpers/error.helper.js";
 import {
     formatPaginated,
     parsePagination,
@@ -15,61 +15,25 @@ const sanitizeUser = (user) => {
 const userService = {
     getProfile: async (userId) => {
         const user = await userRepository.findById(userId);
-        if (!user) throw new AppError("Không tìm thấy người dùng", 404);
-        const allSpecs = await userRepository.getAllUserSpecialties();
-        return {
-            ...sanitizeUser(user),
-            specialties: allSpecs.filter((s) => s.userId === user.id),
-        };
+        if (!user) throw new NotFoundException("Không tìm thấy người dùng");
+        const result = await userRepository.getAllUserSpecialties(userId);
+        return sanitizeUser(result);
     },
-
-    getUsers: async (query) => {
-        const { page, limit, offset } = parsePagination(query);
-        const [users, allSpecs] = await Promise.all([
-            userRepository.findAll({
-                role: query.role,
-                isActive: query.isActive,
-                isAvailable: query.isAvailable,
-            }),
-            userRepository.getAllUserSpecialties(),
-        ]);
-
-        let filtered = users.map((u) => ({
-            ...sanitizeUser(u),
-            specialties: allSpecs.filter((s) => s.userId === u.id),
-        }));
-
-        if (query.search) {
-            const kw = query.search.toLowerCase();
-            filtered = filtered.filter(
-                (u) =>
-                    u.fullName.toLowerCase().includes(kw) ||
-                    u.employeeCode.toLowerCase().includes(kw) ||
-                    u.email.toLowerCase().includes(kw),
-            );
-        }
-
-        filtered.sort((a, b) => a.id - b.id);
-        const paginated = filtered.slice(offset, offset + limit);
-        return formatPaginated(paginated, filtered.length, page, limit);
-    },
-
-    updateStatus: async (userId, { isActive, isAvailable, role }) => {
+    getMeDirectory: async (userId) => {
         const user = await userRepository.findById(userId);
-        if (!user) throw new AppError("Người dùng không tồn tại", 404);
-
-        const payload = {};
-        if (isActive !== undefined) payload.isActive = isActive;
-        if (isAvailable !== undefined) payload.isAvailable = isAvailable;
-        if (role !== undefined) payload.role = role;
-
-        await userRepository.updateUser(userId, payload);
-        return sanitizeUser(await userRepository.findById(userId));
+        if (!user) throw new NotFoundException("Không tìm thấy người dùng");
+        const result = await userRepository.getMeDirectory(userId);
+        return sanitizeUser(result);
     },
-
+    updateProfile: async ({ data, userId }) => {
+        const user = await userRepository.findById(userId);
+        if (!user) throw new NotFoundException("Không tìm thấy người dùng");
+        const result = await userRepository.updateProfile({ data, userId });
+        return sanitizeUser(result);
+    },
     changePassword: async (userId, { oldPassword, newPassword }) => {
         const user = await userRepository.findById(userId);
-        if (!user) throw new AppError("Người dùng không tồn tại", 404);
+        if (!user) throw new NotFoundException("Người dùng không tồn tại", 404);
 
         const isMatch = await bcrypt.compare(oldPassword, user.passwordHash);
         if (!isMatch) throw new AppError("Mật khẩu cũ không chính xác", 400);
@@ -81,9 +45,39 @@ const userService = {
         });
     },
 
+    getUsers: async (query) => {
+        const { page, limit, offset } = parsePagination(query);
+        const { rows, total } = await userRepository.findAll({
+            role: query.role,
+            isActive: query.isActive,
+            isAvailable: query.isAvailable,
+            search: query.search,
+            limit,
+            offset,
+        });
+        return formatPaginated(rows.map(sanitizeUser), total, page, limit);
+    },
+    getOneUser: async (userId) => {
+        const user = await userRepository.findById(userId);
+        if (!user) throw new NotFoundException("Không tìm thấy người dùng");
+        const result = await userRepository.getAllUserSpecialties(userId);
+        return sanitizeUser(result);
+    },
+    updateStatus: async (userId, { isActive, isAvailable, role }) => {
+        const user = await userRepository.findById(userId);
+        if (!user) throw new NotFoundException("Người dùng không tồn tại", 404);
+
+        const payload = {};
+        if (isActive !== undefined) payload.isActive = isActive;
+        if (isAvailable !== undefined) payload.isAvailable = isAvailable;
+        if (role !== undefined) payload.role = role;
+
+        await userRepository.updateUser(userId, payload);
+        return sanitizeUser(await userRepository.findById(userId));
+    },
     setTechnicianSpecialty: async (userId, { specialtyId, skillLevel }) => {
         const user = await userRepository.findById(userId);
-        if (!user) throw new AppError("Người dùng không tồn tại", 404);
+        if (!user) throw new NotFoundException("Người dùng không tồn tại", 404);
         if (user.role !== "TECHNICIAN") {
             throw new AppError(
                 "Chỉ gán chuyên môn kỹ thuật cho role TECHNICIAN",
@@ -96,22 +90,31 @@ const userService = {
             skillLevel,
         });
     },
-
-    getMasterData: async () => {
-        const [specialties, workShifts, failureCodes] = await Promise.all([
-            userRepository.getSpecialties(),
-            userRepository.getWorkShifts(),
-            userRepository.getFailureCodes(),
-        ]);
-        return { specialties, workShifts, failureCodes };
-    },
-
     scheduleUserShift: async ({ userId, shiftId, workDate }) => {
         return await userRepository.assignUserShift({
             userId,
             shiftId,
             workDate,
         });
+    },
+
+    register: async (data) => {
+        const passwordHash = await bcrypt.hash(data.password, 10);
+        const userData = {
+            ...data,
+            passwordHash,
+        };
+        await userRepository.register(userData);
+        return data;
+    },
+    resetPassword: async ({ data, id }) => {
+        const user = await userRepository.findById(id);
+        if (!user) throw new NotFoundException("Không tìm thấy người dùng");
+        const result = await userRepository.resetPassword({ data, id });
+        if (!result) {
+            throw new AppError("Lỗi hệ thống");
+        }
+        return true;
     },
 };
 

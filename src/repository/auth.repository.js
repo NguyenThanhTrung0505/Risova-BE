@@ -7,17 +7,6 @@ const authRepository = {
     findUserById: async (id) => {
         return await db.orm.public.Users.where({ id }).first();
     },
-    register: async (data) => {
-        const result = await db.orm.public.Users.create({
-            employeeCode: data.employee_code,
-            fullName: data.fullName,
-            email: data.email,
-            passwordHash: data.password_hash,
-            phone: data.phone,
-            role: data.role,
-        });
-        return result;
-    },
     findPasswordForget: async (userId) => {
         return await db.orm.public.PasswordForgets.where({ userId }).first();
     },

@@ -5,35 +5,84 @@ const userRepository = {
         return await db.orm.public.Users.where({ id: Number(id) }).first();
     },
 
-    findAll: async ({ role, isActive, isAvailable }) => {
+    getAllUserSpecialties: async (id) => {
+        const user = await db.orm.public.Users.where({ id: id })
+            .include("userShifts", (p) => p.include("shift"))
+            .include("userSpecialties", (p) => p.include("specialty"))
+            .first();
+        return {
+            id: user.id,
+            employeeCode: user.employeeCode,
+            fullName: user.fullName,
+            email: user.email,
+            phone: user.phone,
+            role: user.role,
+            isActive: user.isActive,
+            isAvailable: user.isAvailable,
+            mustChangePassword: user.mustChangePassword,
+            createdAt: user.createdAt,
+            updatedAt: user.updatedAt,
+            userShifts: user.userShifts.map((item) => ({
+                id: item.id,
+                name: item.name,
+                startTime: item.startTime,
+                endTime: item.endTime,
+                createAt: item.createAt,
+                updateAt: item.updateAt,
+            })),
+
+            specialties: user.userSpecialties.map((item) => ({
+                id: item.specialty.id,
+                name: item.specialty.name,
+                skillLevel: item.skillLevel,
+                isActive: item.specialty.isActive,
+                createdAt: item.createdAt,
+                updatedAt: item.updatedAt,
+            })),
+        };
+    },
+    getMeDirectory: async (id) => {
+        return await db.orm.public.Users.where({
+            id: id,
+            isAvailable: true,
+        })
+            .select("id", "employeeCode", "fullName", "role", "isActive")
+            .first();
+    },
+    updateProfile: async ({ data, userId }) => {
+        return await db.orm.public.Users.where({ id: userId }).update({
+            fullName: data.fullName,
+            email: data.email,
+            phone: data.phone,
+        });
+    },
+
+    findAll: async ({ role, isActive, isAvailable, search, limit, offset }) => {
         const filter = {};
         if (role) filter.role = role;
         if (isActive !== undefined)
-            filter.isActive = isActive === "true" || isActive === true;
+            filter.isActive = String(isActive) === "true";
         if (isAvailable !== undefined)
-            filter.isAvailable = isAvailable === "true" || isAvailable === true;
-
-        return await db.orm.public.Users.where(filter).all();
-    },
-
-    getAllUserSpecialties: async () => {
-        const [userSpecs, specialties] = await Promise.all([
-            db.orm.public.UserSpecialties.all(),
-            db.orm.public.Specialties.all(),
-        ]);
-        const specMap = new Map(specialties.map((s) => [s.id, s.name]));
-        return userSpecs.map((us) => ({
-            userId: us.userId,
-            specialtyId: us.specialtyId,
-            specialtyName: specMap.get(us.specialtyId) || "",
-            skillLevel: us.skillLevel,
-        }));
+            filter.isAvailable = String(isAvailable) === "true";
+        let query = db.orm.public.Users.where(filter);
+        if (search) query = query.where((u) => u.fullName.ilike(`%${search}%`));
+        const totalRows = await query.aggregate((a) => {
+            return {
+                total: a.count(),
+            };
+        });
+        const rows = await query
+            .include("userShifts")
+            .include("userSpecialties")
+            .limit(limit)
+            .offset(offset)
+            .all();
+        return { rows, total: totalRows.total };
     },
 
     updateUser: async (id, data) => {
         return await db.orm.public.Users.where({ id: Number(id) }).update(data);
     },
-
     assignSpecialty: async ({ userId, specialtyId, skillLevel }) => {
         const existing = await db.orm.public.UserSpecialties.where({
             userId: Number(userId),
@@ -53,15 +102,6 @@ const userRepository = {
             skillLevel: Number(skillLevel),
         });
     },
-
-    getSpecialties: async () => {
-        return await db.orm.public.Specialties.where({ isActive: true }).all();
-    },
-
-    getWorkShifts: async () => {
-        return await db.orm.public.WorkShifts.all();
-    },
-
     assignUserShift: async ({ userId, shiftId, workDate }) => {
         const dateObj = new Date(workDate);
         const existing = await db.orm.public.UserShifts.where({
@@ -84,8 +124,25 @@ const userRepository = {
         });
     },
 
-    getFailureCodes: async () => {
-        return await db.orm.public.FailureCodes.where({ isActive: true }).all();
+    register: async (data) => {
+        const result = await db.orm.public.Users.create({
+            employeeCode: data.employeeCode,
+            fullName: data.fullName,
+            email: data.email,
+            passwordHash: data.passwordHash,
+            phone: data.phone,
+            role: data.role,
+        });
+        return result;
+    },
+    resetPassword: async ({ data, id }) => {
+        const result = await db.orm.public.Users.whereUnique({ id: id }).update(
+            {
+                mustChangePassword: data.mustChangePassword,
+                failedLoginAttempts: data.failedLoginAttempts,
+            },
+        );
+        return result;
     },
 };
 

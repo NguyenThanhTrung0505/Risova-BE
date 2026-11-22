@@ -14,15 +14,19 @@ import dashboardRouter from "./dashboard.router.js";
 // import notificationRouter from "./notification.router.js";
 import uploadRouter from "./upload.router.js";
 import verifyToken from "../common/helpers/verify.helper.js";
+import specialtiesRouter from "./specialties.router.js";
+import workShiftRouter from "./workShift.router.js";
 
 const rootRouter = express.Router();
 
 rootRouter.use("/auth", authRouter);
 // rootRouter.use("/device", iotDeviceRouter); // thiết bị IoT gửi số đo bằng x-api-key
 
-// rootRouter.use(verifyToken);
+rootRouter.use(verifyToken);
 rootRouter.use("/", dashboardRouter); // /dashboard, /summary, /search
 rootRouter.use("/users", userRouter);
+rootRouter.use("/specialties", specialtiesRouter);
+rootRouter.use("/work-shifts", workShiftRouter);
 // rootRouter.use("/meta", metaRouter);
 rootRouter.use("/locations", locationRouter);
 rootRouter.use("/assets", assetRouter);

@@ -17,11 +17,6 @@ const authController = {
             next(error);
         }
     },
-    register: async (req, res, next) => {
-        const results = await authService.register(req.body);
-        const resData = responseSuccess(results);
-        res.status(resData.statusCode).json(resData);
-    },
     forgotPassword: async (req, res, next) => {
         try {
             const { email } = req.body;

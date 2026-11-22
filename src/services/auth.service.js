@@ -12,8 +12,8 @@ const authService = {
     login: async (data) => {
         const user = await authRepository.findUser(data.email);
         if (!user) {
-            const error = new Error("Tài khoản không tồn tại");
-            error.statusCode = 404;
+            const error = new Error("Email hoặc mật khẩu không chính xác!");
+            error.statusCode = 401;
             throw error;
         }
         const isPasswordValid = await bcrypt.compare(
@@ -41,17 +41,8 @@ const authService = {
                 expiresIn: process.env.JWT_EXPIRES_IN || "1d",
             },
         );
+        delete user.passwordHash;
         return { user, token };
-    },
-    register: async (data) => {
-        const passwordHash = await bcrypt.hash(data.password, 10);
-        const userData = {
-            ...data,
-            password_hash: passwordHash,
-        };
-        const result = await authRepository.register(userData);
-        console.log(result);
-        return data;
     },
     forgotPassword: async (email) => {
         const user = await authRepository.findUser(email);

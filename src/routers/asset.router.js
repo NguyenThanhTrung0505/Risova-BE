@@ -121,7 +121,7 @@ assetRouter.put(
 assetRouter.get("/:id/bom", assetController.getBom);
 assetRouter.put(
     "/:id/bom",
-    // authorizeRoles("ADMIN", "MANAGER", "TECHNICIAN"),
+    authorizeRoles("ADMIN", "MANAGER", "TECHNICIAN"),
     validate(bomSchema),
     assetController.setBom,
 );

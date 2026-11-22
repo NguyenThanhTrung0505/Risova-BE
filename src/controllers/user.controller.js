@@ -11,6 +11,36 @@ const userController = {
             next(error);
         }
     },
+    getMeDirectory: async (req, res, next) => {
+        try {
+            const data = await userService.getMeDirectory(req.user.id);
+            const resData = responseSuccess(data);
+            res.status(resData.statusCode).json(resData);
+        } catch (error) {
+            next(error);
+        }
+    },
+    updateMe: async (req, res, next) => {
+        try {
+            const data = await userService.updateProfile({
+                data: req.body,
+                userId: req.user.id,
+            });
+            const resData = responseSuccess(data);
+            res.status(resData.statusCode).json(resData);
+        } catch (error) {
+            next(error);
+        }
+    },
+    changePassword: async (req, res, next) => {
+        try {
+            await userService.changePassword(req.user.id, req.body);
+            const resData = responseSuccess("Đổi mật khẩu thành công");
+            res.status(resData.statusCode).json(resData);
+        } catch (error) {
+            next(error);
+        }
+    },
 
     getUsers: async (req, res, next) => {
         try {
@@ -21,7 +51,15 @@ const userController = {
             next(error);
         }
     },
-
+    getOneUser: async (req, res, next) => {
+        try {
+            const data = await userService.getOneUser(req.params.id);
+            const resData = responseSuccess(data);
+            res.status(resData.statusCode).json(resData);
+        } catch (error) {
+            next(error);
+        }
+    },
     updateUser: async (req, res, next) => {
         try {
             const data = await userService.updateStatus(
@@ -37,17 +75,6 @@ const userController = {
             next(error);
         }
     },
-
-    changePassword: async (req, res, next) => {
-        try {
-            await userService.changePassword(req.user.id, req.body);
-            const resData = responseSuccess(null, "Đổi mật khẩu thành công");
-            res.status(resData.statusCode).json(resData);
-        } catch (error) {
-            next(error);
-        }
-    },
-
     assignSpecialty: async (req, res, next) => {
         try {
             const data = await userService.setTechnicianSpecialty(
@@ -63,17 +90,6 @@ const userController = {
             next(error);
         }
     },
-
-    getMasterData: async (req, res, next) => {
-        try {
-            const data = await userService.getMasterData();
-            const resData = responseSuccess(data);
-            res.status(resData.statusCode).json(resData);
-        } catch (error) {
-            next(error);
-        }
-    },
-
     assignShift: async (req, res, next) => {
         try {
             const data = await userService.scheduleUserShift(req.body);
@@ -86,6 +102,20 @@ const userController = {
         } catch (error) {
             next(error);
         }
+    },
+
+    register: async (req, res, next) => {
+        const results = await userService.register(req.body);
+        const resData = responseSuccess(results);
+        res.status(resData.statusCode).json(resData);
+    },
+    resetPassword: async (req, res, next) => {
+        const results = await userService.resetPassword({
+            data: req.body,
+            id: req.params.id,
+        });
+        const resData = responseSuccess(results);
+        res.status(resData.statusCode).json(resData);
     },
 };
 
