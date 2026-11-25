@@ -44,8 +44,8 @@ const scheduleRepository = {
         return created;
     },
 
-    update: async (id, data) => {
-        return await db.orm.public.MaintenanceSchedules.where({
+    update: async (id, data, tx = db) => {
+        return await tx.orm.public.MaintenanceSchedules.where({
             id: Number(id),
         }).update(data);
     },

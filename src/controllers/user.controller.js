@@ -34,7 +34,7 @@ const userController = {
     },
     changePassword: async (req, res, next) => {
         try {
-            await userService.changePassword(req.user.id, req.body);
+            await userService.changePassword(req.user.id, req.body, req.ip);
             const resData = responseSuccess("Đổi mật khẩu thành công");
             res.status(resData.statusCode).json(resData);
         } catch (error) {
@@ -62,9 +62,10 @@ const userController = {
     },
     updateUser: async (req, res, next) => {
         try {
-            const data = await userService.updateStatus(
+            const data = await userService.updateUser(
                 req.params.id,
                 req.body,
+                req.ip,
             );
             const resData = responseSuccess(
                 data,
@@ -90,6 +91,20 @@ const userController = {
             next(error);
         }
     },
+
+    removeSpecialty: async (req, res, next) => {
+        try {
+            await userService.removeSpecialty(
+                req.params.id,
+                req.params.specialtyId,
+            );
+            const resData = responseSuccess(true, "Đã gỡ chuyên môn");
+            res.status(resData.statusCode).json(resData);
+        } catch (error) {
+            next(error);
+        }
+    },
+
     assignShift: async (req, res, next) => {
         try {
             const data = await userService.scheduleUserShift(req.body);
@@ -105,16 +120,20 @@ const userController = {
     },
 
     register: async (req, res, next) => {
-        const results = await userService.register(req.body);
+        const results = await userService.register(req.user, req.body, req.ip);
         const resData = responseSuccess(results);
         res.status(resData.statusCode).json(resData);
     },
     resetPassword: async (req, res, next) => {
-        const results = await userService.resetPassword({
-            data: req.body,
-            id: req.params.id,
-        });
-        const resData = responseSuccess(results);
+        const results = await userService.resetPassword(
+            req.user,
+            req.params.id,
+            req.ip,
+        );
+        const resData = responseSuccess(
+            results,
+            "Đã đặt lại mật khẩu. Hãy gửi mật khẩu tạm cho nhân viên, hệ thống sẽ không hiển thị lại.",
+        );
         res.status(resData.statusCode).json(resData);
     },
 };

@@ -1,7 +1,7 @@
 import scheduleRepository from "../repository/schedule.repository.js";
 import assetRepository from "../repository/asset.repository.js";
 import workOrderService from "./workOrder.service.js";
-import { AppError } from "../common/helpers/error.helper.js";
+import { NotFoundException } from "../common/helpers/error.helper.js";
 
 const scheduleService = {
     getAllSchedules: async () => {
@@ -10,19 +10,19 @@ const scheduleService = {
     },
 
     createSchedule: async (payload) => {
-        const asset = await assetRepository.findByIdFull(payload.assetId);
-        if (!asset) throw new AppError("Thiết bị không tồn tại", 404);
+        const asset = await assetRepository.findById(payload.assetId);
+        if (!asset) throw new NotFoundException("Thiết bị không tồn tại");
 
         const now = new Date();
         let nextDueDate = payload.nextDueDate
             ? new Date(payload.nextDueDate)
             : null;
         if (!nextDueDate && payload.frequencyDays) {
+            //frequencyDays ngày lặp lại
             nextDueDate = new Date(
                 now.getTime() + payload.frequencyDays * 24 * 60 * 60 * 1000,
             );
         }
-
         const currentMeter = Number(asset.currentMeter || 0);
         const nextDueMeter =
             payload.nextDueMeter ??
@@ -92,29 +92,15 @@ const scheduleService = {
                         woType: "PREVENTIVE",
                         priority: "MEDIUM",
                         autoAssign: true,
+                        scheduleId: sch.id,
                         scheduledStart: sch.nextDueDate || now.toISOString(),
                         parts: schParts.map((sp) => ({
                             partId: sp.partId,
                             quantityNeeded: Number(sp.quantity),
                         })),
                     },
-                    currentUser || { id: 1 },
+                    currentUser ?? null,
                 );
-
-                // Cập nhật chu kỳ kế tiếp
-                const nextUpdate = { lastCompletedDate: now };
-                if (sch.frequencyDays) {
-                    nextUpdate.nextDueDate = new Date(
-                        now.getTime() + sch.frequencyDays * 24 * 60 * 60 * 1000,
-                    );
-                }
-                if (sch.meterInterval) {
-                    const baseMeter = Number(sch.currentAssetMeter || 0);
-                    nextUpdate.lastPmMeter = baseMeter;
-                    nextUpdate.nextDueMeter =
-                        baseMeter + Number(sch.meterInterval);
-                }
-                await scheduleRepository.update(sch.id, nextUpdate);
                 generatedWorkOrders.push(wo);
             }
         }

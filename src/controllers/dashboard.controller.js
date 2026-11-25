@@ -2,7 +2,6 @@ import { db } from "../prisma/db.ts";
 import { responseSuccess } from "../common/helpers/response.helper.js";
 
 const dashboardController = {
-    // KPI tổng quan cho Dashboard FE
     getOverview: async (req, res, next) => {
         try {
             const [assets, workOrders, parts, alerts, downtimes] =
@@ -37,12 +36,13 @@ const dashboardController = {
             };
 
             const lowStockParts = parts.filter(
+                //kiểm nào trong kho thấp hơn quy định
                 (p) => Number(p.quantityInStock) <= Number(p.minStockLevel),
             );
 
-            const activeAlerts = alerts.filter((a) => a.status !== "RESOLVED");
+            const activeAlerts = alerts.filter((a) => a.status !== "RESOLVED"); // khác đã giải quyết thì đem lên
 
-            // Tính tổng giờ dừng máy (Downtime Hours)
+            // Tính tổng giờ dừng máy
             let totalDowntimeMinutes = 0;
             for (const dt of downtimes) {
                 if (dt.startedAt && dt.endedAt) {
@@ -86,8 +86,8 @@ const dashboardController = {
 
             const formatted = list
                 .sort((a, b) => Number(b.id) - Number(a.id))
-                .slice(0, 30)
-                .map((n) => ({ ...n, id: Number(n.id), type: n._type }));
+                .slice(0, 30) // lấy 30 cái
+                .map((n) => ({ ...n, id: Number(n.id), type: n._type })); //chuyển kiểu tại type trong db khác
 
             const resData = responseSuccess(formatted);
             res.status(resData.statusCode).json(resData);
@@ -98,8 +98,18 @@ const dashboardController = {
 
     markNotificationRead: async (req, res, next) => {
         try {
+            if (!Number.isInteger(id) || id <= 0) {
+                //không phải số hoặc...
+                return res.status(400).json({
+                    status: "error",
+                    statusCode: 400,
+                    message: "ID thông báo không hợp lệ",
+                });
+            }
+            // Chỉ được đánh dấu đã đọc thông báo của chính mình
             await db.orm.public.Notifications.where({
-                id: BigInt(req.params.id),
+                id: Number(req.params.id),
+                userId: Number(req.user.id),
             }).update({
                 isRead: true,
                 readAt: new Date(),

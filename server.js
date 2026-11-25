@@ -6,10 +6,14 @@ import rootRouter from "./src/routers/root.router.js";
 import cors from "cors";
 import "dotenv/config";
 import errorHandler from "./src/common/helpers/error.helper.js";
+import swaggerUi from "swagger-ui-express";
+import swaggerSpec from "./swagger.js";
 
 const app = express();
 const port = process.env.PORT || 3000;
 
+if (process.env.TRUST_PROXY)
+    app.set("trust proxy", Number(process.env.TRUST_PROXY) || 1);
 app.use(helmet());
 app.use(
     cors({
@@ -31,6 +35,7 @@ const limiter = rateLimit({
 app.use(limiter);
 app.use(morgan("dev"));
 app.use(express.json());
+app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 
 app.use("/api", rootRouter);
 app.use(errorHandler);

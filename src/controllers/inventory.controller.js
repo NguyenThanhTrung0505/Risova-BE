@@ -14,7 +14,11 @@ const inventoryController = {
 
     createPart: async (req, res, next) => {
         try {
-            const data = await inventoryService.createPart(req.body);
+            const data = await inventoryService.createPart(
+                req.body,
+                req.user,
+                req.ip,
+            );
             const resData = responseSuccess(
                 data,
                 "Thêm vật tư thành công",
@@ -30,7 +34,8 @@ const inventoryController = {
         try {
             const data = await inventoryService.recordStockMovement(
                 req.body,
-                req.user.id,
+                req.user,
+                req.ip,
             );
             const resData = responseSuccess(
                 data,
@@ -48,7 +53,8 @@ const inventoryController = {
             const data = await inventoryService.issueWorkOrderPart(
                 req.params.woPartId,
                 req.body,
-                req.user.id,
+                req.user,
+                req.ip,
             );
             const resData = responseSuccess(
                 data,
@@ -65,7 +71,8 @@ const inventoryController = {
             const data = await inventoryService.returnWorkOrderPart(
                 req.params.woPartId,
                 req.body,
-                req.user.id,
+                req.user,
+                req.ip,
             );
             const resData = responseSuccess(
                 data,

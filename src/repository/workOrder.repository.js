@@ -1,18 +1,113 @@
+import { or } from "@prisma/orm-postgres/orm-client";
 import { db } from "../prisma/db.ts";
 
 const workOrderRepository = {
-    findAll: async ({ status, woType, priority, assetId, assignedTo }) => {
-        const filter = {};
-        if (status) filter.status = status;
-        if (woType) filter.woType = woType;
-        if (priority) filter.priority = priority;
-        if (assetId) filter.assetId = Number(assetId);
-        if (assignedTo) filter.assignedTo = Number(assignedTo);
+    count: async (filter) => {
+        const conditions = {};
+        if (filter.status) conditions.status = filter.status;
+        if (filter.woType) conditions.woType = filter.woType;
+        if (filter.priority) conditions.priority = filter.priority;
+        if (filter.assetId) conditions.assetId = Number(filter.assetId);
+        if (filter.assignedTo)
+            conditions.assignedTo = Number(filter.assignedTo);
+        if (filter.reportedBy)
+            conditions.reportedBy = Number(filter.reportedBy);
+        const result = await db.orm.public.WorkOrders.where(
+            conditions,
+        ).aggregate((a) => {
+            return {
+                total: a.count(),
+            };
+        });
 
-        const [orders, assets, users] = await Promise.all([
-            db.orm.public.WorkOrders.where(filter).all(),
-            db.orm.public.Assets.all(),
-            db.orm.public.Users.all(),
+        return result.total;
+    },
+    findAll: async ({ filter, limit, offset }) => {
+        let query = db.orm.public.WorkOrders;
+        const {
+            status,
+            woType,
+            priority,
+            assetId,
+            assignedTo,
+            reportedBy,
+            from,
+            to,
+            overdue,
+            search,
+        } = filter;
+
+        const conditions = {};
+        if (status) conditions.status = status;
+        if (woType) conditions.woType = woType;
+        if (priority) conditions.priority = priority;
+        if (assetId) conditions.assetId = Number(assetId);
+        if (assignedTo) conditions.assignedTo = Number(assignedTo);
+        if (reportedBy) conditions.reportedBy = Number(reportedBy);
+        if (Object.keys(conditions).length) {
+            query = query.where(conditions);
+        }
+        if (from) {
+            query = query.where((wo) => wo.createdAt.gte(new Date(from)));
+        }
+        if (to) {
+            query = query.where((wo) => wo.createdAt.lt(new Date(to)));
+        }
+        if (overdue) {
+            query = query.where((wo) =>
+                and(
+                    wo.dueDate.lt(new Date()),
+                    wo.status.notIn(["COMPLETED", "CLOSED", "CANCELLED"]),
+                ),
+            );
+        }
+        if (search?.trim()) {
+            const keyword = `%${search.trim()}%`;
+            const assets = await db.orm.public.Assets.where((a) =>
+                a.assetCode.ilike(keyword),
+            )
+                .select("id")
+                .all();
+
+            const assetIds = assets.map((a) => a.id);
+            query = query.where((wo) =>
+                or(
+                    wo.woCode.ilike(keyword),
+                    wo.title.ilike(keyword),
+                    ...(assetIds.length ? [wo.assetId.in(assetIds)] : []),
+                ),
+            );
+        }
+
+        const orders = await query
+            .orderBy((wo) => wo.id.desc())
+            .offset(offset)
+            .limit(limit)
+            .all();
+
+        // 6. Lấy thông tin liên quan
+        const assetIds = [...new Set(orders.map((wo) => wo.assetId))];
+
+        const userIds = [
+            ...new Set(
+                orders.flatMap((wo) =>
+                    [wo.assignedTo, wo.reportedBy].filter(Boolean),
+                ),
+            ),
+        ];
+
+        const [assets, users] = await Promise.all([
+            assetIds.length
+                ? db.orm.public.Assets.where((a) => a.id.in(assetIds))
+                      .select("id", "assetCode", "name")
+                      .all()
+                : [],
+
+            userIds.length
+                ? db.orm.public.Users.where((u) => u.id.in(userIds))
+                      .select("id", "fullName")
+                      .all()
+                : [],
         ]);
 
         const assetMap = new Map(assets.map((a) => [a.id, a]));
@@ -22,150 +117,230 @@ const workOrderRepository = {
             ...wo,
             assetCode: assetMap.get(wo.assetId)?.assetCode || null,
             assetName: assetMap.get(wo.assetId)?.name || null,
-            assigneeName: wo.assignedTo
-                ? userMap.get(wo.assignedTo)?.fullName || null
-                : null,
-            reporterName: wo.reportedBy
-                ? userMap.get(wo.reportedBy)?.fullName || null
-                : null,
+            assigneeName: userMap.get(wo.assignedTo)?.fullName || null,
+            reporterName: userMap.get(wo.reportedBy)?.fullName || null,
         }));
     },
 
-    findByIdFull: async (id) => {
+    findByIdFull: async (id, tx = db) => {
         const woId = Number(id);
-        const wo = await db.orm.public.WorkOrders.where({ id: woId }).first();
+        const wo = await tx.orm.public.WorkOrders.where({ id: woId }).first();
         if (!wo) return null;
+        const asset = await tx.orm.public.Assets.where({
+            id: wo.assetId,
+        }).first();
+        const failureCode = wo.failureCodeId
+            ? await tx.orm.public.FailureCodes.where({
+                  id: wo.failureCodeId,
+              }).first()
+            : null;
+        const checklists = await tx.orm.public.WorkOrderChecklists.where({
+            workOrderId: woId,
+        }).all();
+        const woParts = await tx.orm.public.WorkOrderParts.where({
+            workOrderId: woId,
+        }).all();
+        const downtimes = await tx.orm.public.DowntimeEvents.where({
+            workOrderId: woId,
+        }).all();
+        // Lấy danh sách ID vật tư
+        const partIds = [];
+        for (const item of woParts) {
+            if (!partIds.includes(item.partId)) {
+                partIds.push(item.partId);
+            }
+        }
+        //Lấy danh sách ID người dùng
+        const userIds = [];
+        const relatedUserIds = [wo.assignedTo, wo.reportedBy, wo.verifiedBy];
+        for (const userId of relatedUserIds) {
+            if (userId && !userIds.includes(userId)) {
+                userIds.push(userId);
+            }
+        }
+        // Lấy thông tin vật tư
+        let spareParts = [];
+        if (partIds.length > 0) {
+            spareParts = await tx.orm.public.SpareParts.where((p) =>
+                p.id.in(partIds),
+            ).all();
+        }
+        // Lấy thông tin người dùng
+        let users = [];
+        if (userIds.length > 0) {
+            users = await tx.orm.public.Users.where((u) => u.id.in(userIds))
+                .select("id", "fullName", "employeeCode")
+                .all();
+        }
+        // Tìm thông tin vật tư theo ID
+        const getPart = (partId) => {
+            return spareParts.find((p) => p.id === partId);
+        };
+        // Tìm thông tin người dùng theo ID
+        const getUser = (userId) => {
+            return users.find((u) => u.id === userId);
+        };
+        // Tạo thông tin người dùng
+        const person = (userId) => {
+            if (!userId) return null;
 
-        const [
-            asset,
-            failureCode,
-            checklists,
-            woParts,
-            spareParts,
-            users,
-            downtimes,
-        ] = await Promise.all([
-            db.orm.public.Assets.where({ id: wo.assetId }).first(),
-            wo.failureCodeId
-                ? db.orm.public.FailureCodes.where({
-                      id: wo.failureCodeId,
-                  }).first()
-                : null,
-            db.orm.public.WorkOrderChecklists.where({
-                workOrderId: woId,
-            }).all(),
-            db.orm.public.WorkOrderParts.where({ workOrderId: woId }).all(),
-            db.orm.public.SpareParts.all(),
-            db.orm.public.Users.all(),
-            db.orm.public.DowntimeEvents.where({ workOrderId: woId }).all(),
-        ]);
+            const user = getUser(userId);
 
-        const partMap = new Map(spareParts.map((p) => [p.id, p]));
-        const userMap = new Map(users.map((u) => [u.id, u]));
-
+            return {
+                id: userId,
+                fullName: user?.fullName,
+                employeeCode: user?.employeeCode,
+            };
+        };
         return {
             ...wo,
             asset,
+            assetCode: asset?.assetCode ?? null,
+            assetName: asset?.name ?? null,
             failureCode,
-            assignee: wo.assignedTo
-                ? {
-                      id: wo.assignedTo,
-                      fullName: userMap.get(wo.assignedTo)?.fullName,
-                      employeeCode: userMap.get(wo.assignedTo)?.employeeCode,
-                  }
-                : null,
-            reporter: wo.reportedBy
-                ? {
-                      id: wo.reportedBy,
-                      fullName: userMap.get(wo.reportedBy)?.fullName,
-                  }
-                : null,
-            verifier: wo.verifiedBy
-                ? {
-                      id: wo.verifiedBy,
-                      fullName: userMap.get(wo.verifiedBy)?.fullName,
-                  }
-                : null,
+            assignee: person(wo.assignedTo),
+            reporter: person(wo.reportedBy),
+            verifier: person(wo.verifiedBy),
+            assigneeName: getUser(wo.assignedTo)?.fullName ?? null,
+            reporterName: getUser(wo.reportedBy)?.fullName ?? null,
             checklists: checklists.sort((a, b) => a.stepNumber - b.stepNumber),
-            parts: woParts.map((wp) => ({
-                ...wp,
-                partCode: partMap.get(wp.partId)?.partCode,
-                partName: partMap.get(wp.partId)?.name,
-                unit: partMap.get(wp.partId)?.unit,
-            })),
+            parts: woParts.map((wp) => {
+                const part = getPart(wp.partId);
+                return {
+                    ...wp,
+                    partCode: part?.partCode,
+                    partName: part?.name,
+                    unit: part?.unit,
+                };
+            }),
             downtimeEvents: downtimes,
         };
     },
 
-    // Thuật toán Auto-Assign: tìm Technician active, available, đúng chuyên môn, ưu tiên skillLevel cao nhất & ít việc đang chạy nhất
+    // Auto-Assign: technician active, available, đúng chuyên môn; ít việc nhất, skill cao nhất
     findBestTechnician: async (requiredSpecialtyId) => {
-        const [techs, userSpecs, activeWos] = await Promise.all([
-            db.orm.public.Users.where({
-                role: "TECHNICIAN",
-                isActive: true,
-                isAvailable: true,
-            }).all(),
-            db.orm.public.UserSpecialties.where({
-                specialtyId: Number(requiredSpecialtyId),
-            }).all(),
-            db.orm.public.WorkOrders.all(),
-        ]);
-
-        const specMap = new Map(
-            userSpecs.map((us) => [us.userId, us.skillLevel || 1]),
+        const [userTechnician, userSpecialties, activeWorkOrders] =
+            await Promise.all([
+                db.orm.public.Users.where({
+                    role: "TECHNICIAN",
+                    isActive: true,
+                    isAvailable: true,
+                }).all(),
+                db.orm.public.UserSpecialties.where({
+                    specialtyId: Number(requiredSpecialtyId),
+                }).all(),
+                db.orm.public.WorkOrders.where(
+                    (w) => w.status.in(["ASSIGNED", "IN_PROGRESS"]), //được giao và đang thực hiện
+                )
+                    .select("assignedTo", "status")
+                    .all(),
+            ]);
+        // lấy skill
+        const specialtiesMap = new Map(
+            userSpecialties.map((us) => [us.userId, us.skillLevel || 1]),
         );
-        const candidates = techs.filter((t) => specMap.has(t.id));
+        // tìm các ứng viên thích hợp
+        const candidates = userTechnician.filter(
+            (t) => specialtiesMap.has(t.id), //check có chưa tech.id không
+        );
         if (candidates.length === 0) return null;
-
-        // Đếm số WO đang ASSIGNED hoặc IN_PROGRESS của từng ứng viên
+        //đếm số công việc
         const workloadMap = new Map();
-        for (const wo of activeWos) {
-            if (
-                wo.assignedTo &&
-                ["ASSIGNED", "IN_PROGRESS"].includes(wo.status)
-            ) {
-                workloadMap.set(
-                    wo.assignedTo,
-                    (workloadMap.get(wo.assignedTo) || 0) + 1,
-                );
-            }
+        for (const wo of activeWorkOrders) {
+            const employeeId = wo.assignedTo;
+            if (!employeeId) continue;
+            const currentCount = workloadMap.get(employeeId) ?? 0;
+            workloadMap.set(employeeId, currentCount + 1);
         }
-
         candidates.sort((a, b) => {
             const loadA = workloadMap.get(a.id) || 0;
             const loadB = workloadMap.get(b.id) || 0;
-            if (loadA !== loadB) return loadA - loadB; // Ít việc hơn lên trước
-            return (specMap.get(b.id) || 1) - (specMap.get(a.id) || 1); // Skill cao hơn lên trước
+            if (loadA !== loadB) return loadA - loadB; // ít việc hơn lên trước
+            return (
+                (specialtiesMap.get(b.id) || 1) -
+                (specialtiesMap.get(a.id) || 1)
+            ); // skill cao hơn lên trước
         });
-
         return candidates[0];
     },
 
-    createWorkOrder: async ({ woData, checklists = [], parts = [] }) => {
-        const created = await db.orm.public.WorkOrders.create(woData);
-
-        if (checklists.length > 0) {
-            for (let i = 0; i < checklists.length; i++) {
-                await db.orm.public.WorkOrderChecklists.create({
-                    workOrderId: created.id,
-                    stepNumber: checklists[i].stepNumber || i + 1,
-                    taskDescription: checklists[i].taskDescription,
-                });
-            }
+    // Tạo phiếu + checklist + vật tư và giữ chỗ vật tư (cộng reservedQuantity)
+    createWorkOrder: async (
+        { woData, checklists = [], parts = [] },
+        tx = db,
+    ) => {
+        const created = await tx.orm.public.WorkOrders.create(woData);
+        for (let i = 0; i < checklists.length; i++) {
+            await tx.orm.public.WorkOrderChecklists.create({
+                workOrderId: created.id,
+                stepNumber: checklists[i].stepNumber || i + 1,
+                taskDescription: checklists[i].taskDescription,
+            });
         }
-
-        if (parts.length > 0) {
-            for (const item of parts) {
-                await db.orm.public.WorkOrderParts.create({
-                    workOrderId: created.id,
-                    partId: item.partId,
-                    quantityNeeded: item.quantityNeeded,
-                    status: "RESERVED",
-                });
+        for (const item of parts) {
+            const part = await tx.orm.public.SpareParts.where({
+                id: Number(item.partId),
+            }).first();
+            if (!part || !part.isActive) {
+                const error = new Error(
+                    `Vật tư #${item.partId} không tồn tại hoặc đã ngừng sử dụng`,
+                );
+                error.statusCode = 404;
+                throw error;
             }
+            await tx.orm.public.WorkOrderParts.create({
+                workOrderId: created.id,
+                partId: item.partId,
+                quantityNeeded: item.quantityNeeded,
+                status: "RESERVED",
+            });
+            await tx.orm.public.SpareParts.where({ id: part.id }).update({
+                reservedQuantity:
+                    Number(part.reservedQuantity) + Number(item.quantityNeeded),
+            });
         }
-
         return created;
+    },
+
+    // Hủy giữ chỗ các vật tư chưa xuất (RESERVED -> RELEASED) và trả lại reservedQuantity
+    releaseReservedParts: async (workOrderId, tx = db) => {
+        const woParts = await tx.orm.public.WorkOrderParts.where({
+            workOrderId: Number(workOrderId),
+            status: "RESERVED",
+        }).all();
+        for (const wp of woParts) {
+            const part = await tx.orm.public.SpareParts.where({
+                id: wp.partId,
+            }).first();
+            if (part) {
+                await tx.orm.public.SpareParts.where({ id: part.id }).update({
+                    reservedQuantity: Math.max(
+                        0,
+                        Number(part.reservedQuantity) -
+                            Number(wp.quantityNeeded),
+                    ),
+                });
+            }
+            await tx.orm.public.WorkOrderParts.where({ id: wp.id }).update({
+                status: "RELEASED",
+            });
+        }
+    },
+
+    // Số phiếu khác của thiết bị còn giữ máy ở trạng thái bảo trì / hỏng
+    countOtherBlockingForAsset: async (assetId, excludeWoId, tx = db) => {
+        const rows = await tx.orm.public.WorkOrders.where({
+            assetId: Number(assetId),
+        })
+            .select("id", "status", "woType")
+            .all();
+        return rows.filter(
+            (r) =>
+                r.id !== Number(excludeWoId) &&
+                ACTIVE_WO_STATUSES.includes(r.status) &&
+                (["IN_PROGRESS", "ON_HOLD"].includes(r.status) ||
+                    r.woType === "EMERGENCY"),
+        ).length;
     },
 
     updateWorkOrder: async (id, data) => {

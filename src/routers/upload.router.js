@@ -15,11 +15,77 @@ const upload = multer({
     limits: { fileSize: 5 * 1024 * 1024 }, // Giới hạn 5MB
 });
 
-const uploadRouter = express.Router();
+// Chỉ cho phép ảnh và PDF
+const ALLOWED_MIME = [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "application/pdf",
+];
 
+const uploadRouter = express.Router();
+/**
+ * @swagger
+ * /api/upload:
+ *   post:
+ *     summary: Tải lên tệp tin (Ảnh JPEG, PNG, WEBP, GIF hoặc PDF) lên Cloudinary
+ *     tags: [Upload]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - file
+ *             properties:
+ *               file:
+ *                 type: string
+ *                 format: binary
+ *                 description: Chọn file ảnh (JPEG, PNG, WEBP, GIF) hoặc tài liệu PDF
+ *     responses:
+ *       201:
+ *         description: Tải file lên thành công
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 status:
+ *                   type: string
+ *                   example: success
+ *                 statusCode:
+ *                   type: integer
+ *                   example: 201
+ *                 message:
+ *                   type: string
+ *                   example: Tải file lên thành công
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     url:
+ *                       type: string
+ *                       example: https://res.cloudinary.com/demo/image/upload/v1/risova-cmms/sample.jpg
+ *                     publicId:
+ *                       type: string
+ *                       example: risova-cmms/sample
+ *       400:
+ *         description: Chưa chọn file tải lên hoặc định dạng file không được hỗ trợ
+ *       401:
+ *         description: Chưa đăng nhập
+ *       500:
+ *         description: Lỗi trong quá trình tải file lên Cloudinary
+ */
 uploadRouter.post("/", upload.single("file"), async (req, res, next) => {
     try {
         if (!req.file) throw new AppError("Vui lòng chọn file tải lên", 400);
+        if (!ALLOWED_MIME.includes(req.file.mimetype)) {
+            throw new AppError(
+                "Chỉ cho phép tải lên ảnh (JPEG, PNG, WEBP, GIF) hoặc PDF",
+                400,
+            );
+        }
 
         const b64 = Buffer.from(req.file.buffer).toString("base64");
         const dataURI = `data:${req.file.mimetype};base64,${b64}`;

@@ -1,127 +1,215 @@
 import telemetryRepository from "../repository/telemetry.repository.js";
 import assetRepository from "../repository/asset.repository.js";
 import workOrderService from "./workOrder.service.js";
-import { AppError } from "../common/helpers/error.helper.js";
+import { AppError, NotFoundException } from "../common/helpers/error.helper.js";
 import {
     formatPaginated,
     parsePagination,
 } from "../common/helpers/pagination.helper.js";
+import { recordAudit } from "../common/helpers/audit.helper.js";
+import { withTransaction } from "../prisma/withTransaction.js";
+import userRepository from "../repository/user.repository.js";
+import { createNotifications } from "../common/helpers/notification.helper.js";
 
 const telemetryService = {
     ingestTelemetry: async (payload, currentUser) => {
-        const asset = await assetRepository.findByIdFull(payload.assetId);
-        if (!asset) throw new AppError("Thiết bị không tồn tại", 404);
-
-        // 1. Lưu log cảm biến
-        const log = await telemetryRepository.createLog({
-            assetId: payload.assetId,
-            metricType: payload.metricType,
-            unit: payload.unit,
-            value: payload.value,
-            source: payload.source || "IOT_SENSOR",
-            recordedBy: currentUser?.id || null,
-        });
-
-        // 2. Cập nhật đồng hồ chạy máy (currentMeter) nếu metric là RUN_HOURS
-        if (
-            payload.metricType === "RUN_HOURS" &&
-            payload.value > Number(asset.currentMeter || 0)
-        ) {
-            await assetRepository.updateAsset(
-                asset.id,
-                { currentMeter: payload.value },
-                null,
+        //body, user
+        const asset = await assetRepository.findById(payload.assetId);
+        if (!asset) throw new NotFoundException("Thiết bị không tồn tại");
+        return await withTransaction(async (tx) => {
+            // lưu vào telemetry_logs
+            const log = await telemetryRepository.createLog(
+                {
+                    assetId: payload.assetId,
+                    metricType: payload.metricType,
+                    unit: payload.unit,
+                    value: payload.value,
+                    source: payload.source || "IOT_SENSOR",
+                    recordedBy: currentUser?.id ?? null,
+                },
+                tx,
             );
-        }
+            if (
+                //nếu lớn hơn giờ của máy hiện tại thì cập nhật nó
+                payload.metricType === "RUN_HOURS" &&
+                payload.value > Number(asset.currentMeter || 0)
+            ) {
+                await assetRepository.updateAsset(
+                    asset.id,
+                    { currentMeter: payload.value },
+                    tx,
+                );
+            }
 
-        // 3. Kiểm tra ngưỡng cảnh báo
-        const threshold = await telemetryRepository.findThreshold(
-            payload.assetId,
-            payload.metricType,
-        );
-        let triggeredAlert = null;
-        let autoWorkOrder = null;
-
-        if (threshold && payload.value >= threshold.warningLimit) {
-            const level =
-                payload.value >= threshold.dangerLimit ? "DANGER" : "WARNING";
-            const existingAlert = await telemetryRepository.findActiveAlert(
-                asset.id,
-                threshold.id,
+            // lấy ngưỡng
+            const threshold = await telemetryRepository.findThreshold(
+                payload.assetId,
+                payload.metricType,
+                tx,
             );
+            let triggeredAlert = null;
+            let autoWorkOrder = null;
 
-            // Chống trùng alert nếu đã có alert OPEN/ACKNOWLEDGED cho ngưỡng này[cite: 13]
-            if (!existingAlert) {
-                // Nếu vượt ngưỡng đỏ (DANGER) -> Tự động sinh EMERGENCY Work Order + Auto-Assign thợ[cite: 13]
-                if (level === "DANGER") {
-                    autoWorkOrder = await workOrderService.createWorkOrder(
+            // có ngưỡng và value > ngưỡng
+            if (threshold && payload.value >= threshold.warningLimit) {
+                // thiết lập level
+                const level =
+                    payload.value >= threshold.dangerLimit
+                        ? "DANGER"
+                        : "WARNING";
+                // check alert đang hoạt động
+                const existingAlert = await telemetryRepository.findActiveAlert(
+                    asset.id,
+                    threshold.id,
+                    tx,
+                );
+                // Tạo phiếu khẩn cấp khi vượt ngưỡng đỏ
+                const createEmergencyWo = () =>
+                    workOrderService.createWorkOrder(
                         {
                             assetId: asset.id,
                             title: `[CẢNH BÁO ĐỎ] ${payload.metricType} vượt ngưỡng (${payload.value} ${payload.unit})`,
-                            description: `Hệ thống IoT phát hiện chỉ số ${payload.metricType} đạt ${payload.value} ${payload.unit} (Ngưỡng nguy hiểm: ${threshold.dangerLimit}).`,
+                            description: `Hệ thống IoT phát hiện chỉ số ${payload.metricType} đạt ${payload.value} ${payload.unit} (ngưỡng nguy hiểm: ${threshold.dangerLimit}).`,
                             woType: "EMERGENCY",
                             priority: "CRITICAL",
                             autoAssign: true,
                         },
-                        currentUser || { id: 1 },
+                        currentUser,
+                        { tx },
                     );
+
+                // chưa alert thì tạo
+                if (!existingAlert) {
+                    triggeredAlert = await telemetryRepository.createAlert(
+                        {
+                            assetId: asset.id,
+                            thresholdId: threshold.id,
+                            level,
+                            status: "OPEN",
+                            triggerValue: payload.value,
+                        },
+                        tx,
+                    );
+                    // ngưỡng nguy hiểm thì update nó và tạo phiếu khẩn cấp
+                    if (level === "DANGER") {
+                        autoWorkOrder = await createEmergencyWo();
+                        await telemetryRepository.updateAlert(
+                            triggeredAlert.id,
+                            { workOrderId: autoWorkOrder.id },
+                            tx,
+                        );
+                        triggeredAlert = {
+                            ...triggeredAlert,
+                            workOrderId: autoWorkOrder.id,
+                        };
+                    }
+                    // Đã có cảnh báo Warning nhưng bây giờ thành Danger
+                } else if (
+                    existingAlert.level === "WARNING" &&
+                    level === "DANGER"
+                ) {
+                    autoWorkOrder = await createEmergencyWo();
+                    await telemetryRepository.updateAlert(
+                        existingAlert.id,
+                        {
+                            level: "DANGER",
+                            triggerValue: payload.value,
+                            workOrderId: autoWorkOrder.id,
+                        },
+                        tx,
+                    );
+                    triggeredAlert = {
+                        ...existingAlert,
+                        level: "DANGER",
+                        triggerValue: payload.value,
+                        workOrderId: autoWorkOrder.id,
+                    };
                 }
 
-                triggeredAlert = await telemetryRepository.createAlert({
-                    assetId: asset.id,
-                    thresholdId: threshold.id,
-                    level,
-                    status: "OPEN",
-                    triggerValue: payload.value,
-                    workOrderId: autoWorkOrder ? autoWorkOrder.id : null,
-                });
+                if (triggeredAlert) {
+                    await recordAudit(
+                        {
+                            userId: currentUser?.id ?? null,
+                            action:
+                                level === "DANGER"
+                                    ? "ALERT_DANGER"
+                                    : "ALERT_WARNING",
+                            entityType: "ASSET",
+                            entityId: asset.assetCode,
+                            newValue: {
+                                metricType: payload.metricType,
+                                value: payload.value,
+                                workOrderId: autoWorkOrder?.id ?? null,
+                            },
+                        },
+                        tx,
+                    );
+                    const managerIds = await userRepository.findManagerIds();
+                    const techIds = await userRepository.findTechnicianIds();
+                    const allIds = [...managerIds, ...techIds];
+                    if (allIds.length > 0) {
+                        await createNotifications(
+                            allIds,
+                            {
+                                title:
+                                    level === "DANGER"
+                                        ? "Cảnh báo nguy hiểm từ thiết bị IoT"
+                                        : "Cảnh báo thông số thiết bị",
+                                body: `Thiết bị ${asset.assetCode}: ${payload.metricType} đạt ${payload.value} ${payload.unit}. ${
+                                    level === "DANGER"
+                                        ? "Đã vượt ngưỡng nguy hiểm, hệ thống đã tạo phiếu công việc khẩn cấp."
+                                        : "Đã vượt ngưỡng cảnh báo, cần kiểm tra thiết bị."
+                                }`,
+                                type:
+                                    level === "DANGER"
+                                        ? "ALERT_DANGER"
+                                        : "ALERT_WARNING",
+                                refType: "ALERT",
+                                refId: triggeredAlert.id,
+                            },
+                            tx,
+                        );
+                    }
+                }
             }
-        }
-
-        return {
-            log: { ...log, id: Number(log.id) },
-            alert: triggeredAlert
-                ? { ...triggeredAlert, id: Number(triggeredAlert.id) }
-                : null,
-            autoWorkOrder,
-        };
+            return {
+                log: { ...log, id: Number(log.id) },
+                alert: triggeredAlert
+                    ? { ...triggeredAlert, id: Number(triggeredAlert.id) }
+                    : null,
+                autoWorkOrder,
+            };
+        });
     },
 
     getAssetTelemetry: async (assetId, query) => {
+        const limit = Math.min(200, Number(query.limit) || 50);
         const logs = await telemetryRepository.findLogsByAsset(
             assetId,
             query.metricType,
+            limit,
         );
-        const limit = Math.min(200, Number(query.limit) || 50);
-        return logs
-            .sort((a, b) => new Date(b.recordedAt) - new Date(a.recordedAt))
-            .slice(0, limit)
-            .map((l) => ({ ...l, id: Number(l.id) }));
-    },
-
-    setAssetThreshold: async (assetId, payload) => {
-        return await telemetryRepository.upsertThreshold({
-            assetId,
-            ...payload,
-        });
+        return logs.map((l) => ({ ...l, id: Number(l.id) }));
     },
 
     getAlerts: async (query) => {
         const { page, limit, offset } = parsePagination(query);
-        const list = await telemetryRepository.findAllAlerts({
+        const { rows, total } = await telemetryRepository.findAllAlerts({
             status: query.status,
             level: query.level,
             assetId: query.assetId,
-        });
-        return formatPaginated(
-            list.slice(offset, offset + limit),
-            list.length,
-            page,
             limit,
-        );
+            offset,
+        });
+        return formatPaginated(rows, total, page, limit);
     },
 
     updateAlertStatus: async (alertId, status, userId) => {
+        const alert = await telemetryRepository.findAlertById(alertId);
+        if (!alert) throw new NotFoundException("Không tìm thấy cảnh báo");
+        if (alert.status === "RESOLVED") {
+            throw new AppError("Cảnh báo này đã được xử lý xong", 400);
+        }
         const updateData = { status };
         if (status === "ACKNOWLEDGED") {
             updateData.acknowledgedBy = userId;

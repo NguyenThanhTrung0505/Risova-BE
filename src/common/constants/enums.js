@@ -10,7 +10,7 @@ export const ASSET_STATUSES = ["ACTIVE", "MAINTENANCE", "BROKEN", "RETIRED"];
 export const PRIORITIES = ["LOW", "MEDIUM", "HIGH", "CRITICAL"];
 export const SCHEDULE_TYPES = ["TIME_BASED", "METER_BASED", "HYBRID"];
 export const TELEMETRY_SOURCES = ["IOT_SENSOR", "MANUAL"];
-export const WO_TYPES = ["PREVENTIVE", "REPAIR", "EMERGENCY"]; // "PHÒNG NGỪA", "SỬA CHỮA", "KHẨN CẤP"
+export const WO_TYPES = ["PREVENTIVE", "REPAIR", "EMERGENCY"]; // "PHÒNG NGỪA ?? định kì", "SỬA CHỮA", "KHẨN CẤP"
 export const WO_STATUSES = [
     "OPEN",
     "ASSIGNED",

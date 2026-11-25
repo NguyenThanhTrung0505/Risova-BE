@@ -1,3 +1,4 @@
+import { AppError } from "../common/helpers/error.helper.js";
 import { db } from "../prisma/db.ts";
 
 const assetRepository = {
@@ -37,6 +38,14 @@ const assetRepository = {
         return await query.limit(limit).offset(offset).all();
     },
 
+    findByCode: async (assetCode) => {
+        if (assetCode == null) return null;
+        const asset = await db.orm.public.Assets.where({ assetCode: assetCode })
+            .include("assetDetails")
+            .first();
+        return asset ?? null;
+    },
+
     findById: async (id) => {
         if (id == null) return null;
         const asset = await db.orm.public.Assets.where({ id })
@@ -59,10 +68,10 @@ const assetRepository = {
         return createdAsset;
     },
 
-    updateAsset: async (id, assetData, detailData) => {
+    updateAsset: async (id, assetData, detailData, tx = db) => {
         const assetId = Number(id);
         if (Object.keys(assetData).length > 0) {
-            await db.orm.public.Assets.where({ id: assetId }).update(assetData);
+            await tx.orm.public.Assets.where({ id: assetId }).update(assetData);
         }
         if (detailData && Object.keys(detailData).length > 0) {
             const detail = { ...detailData };
@@ -70,16 +79,16 @@ const assetRepository = {
                 detail._model = detail.model;
                 delete detail.model;
             }
-            const existDetail = await db.orm.public.AssetDetails.where({
+            const existDetail = await tx.orm.public.AssetDetails.where({
                 assetId,
             }).first();
             if (existDetail) {
-                await db.orm.public.AssetDetails.where({ assetId }).update(
+                await tx.orm.public.AssetDetails.where({ assetId }).update(
                     detail,
                 );
             } else {
                 detail.assetId = assetId;
-                await db.orm.public.AssetDetails.create(detail);
+                await tx.orm.public.AssetDetails.create(detail);
             }
         }
     },
@@ -88,6 +97,63 @@ const assetRepository = {
         const assetId = Number(id);
         let query = db.orm.public.AssetThresholds;
         return await query.where({ assetId: assetId }).all();
+    },
+    getOneThreshold: async (id) => {
+        const thresholdId = Number(id);
+        let query = db.orm.public.AssetThresholds;
+        return await query.where({ id: thresholdId }).first();
+    },
+
+    createThreshold: async (id, thresholds, tx = db) => {
+        const query = tx.orm.public.AssetThresholds;
+        for (const item of thresholds) {
+            await query.create({
+                ...item,
+                assetId: id,
+            });
+        }
+    },
+
+    findThreshold: async (id) => {
+        return await db.orm.public.AssetThresholds.where({
+            id: Number(id),
+        }).first();
+    },
+
+    updateThresholds: async (thresholdId, thresholds, tx = db) => {
+        const query = tx.orm.public.AssetThresholds;
+        return query.where({ id: Number(thresholdId) }).update(thresholds);
+    },
+
+    deleteThresholds: async (assetId, thresholdIdNumber, tx = db) => {
+        const query = tx.orm.public.AssetThresholds;
+        const alertThreshold = tx.orm.public.Alerts.where({
+            thresholdId: { thresholdIdNumber },
+        }).first();
+        if (alertThreshold) {
+            throw new AppError(
+                "Không thể xóa ngưỡng cảnh báo vì nằm trong cảnh báo",
+            );
+        }
+        const assetThreshold = tx.orm.public.AssetThresholds.where({
+            id: thresholdIdNumber,
+            assetId: assetId,
+        });
+        if (assetThreshold) {
+            throw new AppError(
+                "Không thể xóa ngưỡng cảnh báo vì nằm trong thiết bị",
+            );
+        }
+        const result = await query.deleteMany({
+            where: {
+                id: thresholdIdNumber,
+                assetId: assetId,
+            },
+        });
+        if (result.count === 0) {
+            throw new AppError("Không tìm thấy ngưỡng cảnh báo để xóa");
+        }
+        return result;
     },
 
     replaceThresholds: async (id, thresholds, tx = db) => {

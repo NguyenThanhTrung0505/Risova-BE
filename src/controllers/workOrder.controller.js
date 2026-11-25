@@ -32,6 +32,7 @@ const workOrderController = {
             const data = await workOrderService.createWorkOrder(
                 req.body,
                 req.user,
+                { ip: req.ip },
             );
             const resData = responseSuccess(
                 data,
@@ -50,6 +51,7 @@ const workOrderController = {
                 req.params.id,
                 req.body,
                 req.user,
+                req.ip,
             );
             const resData = responseSuccess(
                 data,
@@ -68,6 +70,7 @@ const workOrderController = {
                 req.params.checklistId,
                 req.body,
                 req.user,
+                req.ip,
             );
             const resData = responseSuccess(
                 data,

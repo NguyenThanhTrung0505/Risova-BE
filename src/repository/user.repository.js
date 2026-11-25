@@ -4,6 +4,27 @@ const userRepository = {
     findById: async (id) => {
         return await db.orm.public.Users.where({ id: Number(id) }).first();
     },
+    findManagerIds: async () => {
+        const managers = await db.orm.public.Users.where({
+            role: "MANAGER",
+            isActive: true,
+        }).all();
+        return managers.map((user) => user.id);
+    },
+    findInventoryStaffIds: async () => {
+        const managers = await db.orm.public.Users.where({
+            role: "INVENTORY_STAFF",
+            isActive: true,
+        }).all();
+        return managers.map((user) => user.id);
+    },
+    findTechnicianIds: async () => {
+        const managers = await db.orm.public.Users.where({
+            role: "TECHNICIAN",
+            isActive: true,
+        }).all();
+        return managers.map((user) => user.id);
+    },
 
     getAllUserSpecialties: async (id) => {
         const user = await db.orm.public.Users.where({ id: id })
@@ -80,8 +101,23 @@ const userRepository = {
         return { rows, total: totalRows.total };
     },
 
-    updateUser: async (id, data) => {
-        return await db.orm.public.Users.where({ id: Number(id) }).update(data);
+    updateUser: async (id, data, tx = db) => {
+        return await tx.orm.public.Users.where({ id: Number(id) }).update(data);
+    },
+    replaceSpecialties: async (userId, specialties, tx = db) => {
+        await tx.orm.public.UserSpecialties.where({
+            userId: Number(userId),
+        }).deleteAll();
+        const seen = new Set();
+        for (const item of specialties) {
+            if (seen.has(item.specialtyId)) continue; //kiểm tra tồn tại
+            seen.add(item.specialtyId);
+            await tx.orm.public.UserSpecialties.create({
+                userId: Number(userId),
+                specialtyId: Number(item.specialtyId),
+                skillLevel: Number(item.skillLevel ?? 1),
+            });
+        }
     },
     assignSpecialty: async ({ userId, specialtyId, skillLevel }) => {
         const existing = await db.orm.public.UserSpecialties.where({
@@ -124,16 +160,17 @@ const userRepository = {
         });
     },
 
-    register: async (data) => {
-        const result = await db.orm.public.Users.create({
+    register: async (data, tx = db) => {
+        return await tx.orm.public.Users.create({
             employeeCode: data.employeeCode,
             fullName: data.fullName,
             email: data.email,
             passwordHash: data.passwordHash,
-            phone: data.phone,
+            phone: data.phone ?? null,
             role: data.role,
+            isAvailable: data.isAvailable ?? true,
+            mustChangePassword: data.mustChangePassword ?? true,
         });
-        return result;
     },
     resetPassword: async ({ data, id }) => {
         const result = await db.orm.public.Users.whereUnique({ id: id }).update(
@@ -143,6 +180,13 @@ const userRepository = {
             },
         );
         return result;
+    },
+
+    removeSpecialty: async (userId, specialtyId) => {
+        return await db.orm.public.UserSpecialties.where({
+            userId: Number(userId),
+            specialtyId: Number(specialtyId),
+        }).deleteAll();
     },
 };
 
