@@ -1,5 +1,5 @@
 import jwt from "jsonwebtoken";
-import { UnAuthorizedException } from "./error.helper";
+import { ForbiddenException, UnAuthorizedException } from "./error.helper";
 import authRepository from "../../repository/auth.repository.js";
 
 const verifyToken = async (req, res, next) => {
@@ -9,7 +9,9 @@ const verifyToken = async (req, res, next) => {
             throw new UnAuthorizedException("Bạn chưa đăng nhập!");
         }
         const token = authHeader.split(" ")[1];
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        const decoded = jwt.verify(token, process.env.JWT_SECRET, {
+            algorithms: ["HS256"],
+        });
         const user = await authRepository.findUserById(decoded.id);
         if (!user || !user.isActive) {
             throw new UnAuthorizedException(
@@ -21,15 +23,39 @@ const verifyToken = async (req, res, next) => {
             email: user.email,
             role: user.role,
             fullName: user.fullName,
+            mustChangePassword: user.mustChangePassword,
         };
+        if (user.mustChangePassword) {
+            const allowed =
+                (req.method === "GET" &&
+                    req.originalUrl.split("?")[0].endsWith("/users/me")) ||
+                req.originalUrl.split("?")[0].endsWith("/users/me/password");
+            if (!allowed) {
+                throw new ForbiddenException(
+                    "Bạn cần đổi mật khẩu trước khi tiếp tục sử dụng hệ thống",
+                );
+            }
+        }
         next();
     } catch (error) {
-        if (error instanceof UnAuthorizedException) {
+        if (
+            error instanceof UnAuthorizedException ||
+            error instanceof ForbiddenException
+        ) {
             return next(error);
         }
-        return next(
-            new UnAuthorizedException("Token không hợp lệ hoặc đã hết hạn!"),
-        );
+        if (
+            error?.name === "JsonWebTokenError" ||
+            error?.name === "TokenExpiredError" ||
+            error?.name === "NotBeforeError"
+        ) {
+            return next(
+                new UnAuthorizedException(
+                    "Token không hợp lệ hoặc đã hết hạn!",
+                ),
+            );
+        }
+        return next(error);
     }
 };
 

@@ -39,6 +39,20 @@ const errorHandler = (err, req, res, next) => {
         const resErr = responseError("Dữ liệu không hợp lệ", 400, err?.stack);
         return res.status(resErr.statusCode).json(resErr);
     }
+    if (err?.type === "entity.parse.failed") {
+        const resErr = responseError("Body JSON không hợp lệ", 400, err?.stack);
+        return res.status(resErr.statusCode).json(resErr);
+    }
+    if (err?.name === "MulterError") {
+        const tooBig = err.code === "LIMIT_FILE_SIZE";
+        const resErr = responseError(
+            tooBig
+                ? "File vượt quá dung lượng cho phép (5MB)"
+                : `Upload lỗi: ${err.message}`,
+            tooBig ? 413 : 400,
+        );
+        return res.status(resErr.statusCode).json(resErr);
+    }
     if (err.code === "23505") {
         const resErr = responseError(
             "Dữ liệu đã tồn tại (trùng mã hoặc giá trị duy nhất)",
@@ -60,6 +74,13 @@ const errorHandler = (err, req, res, next) => {
             `Vi phạm ràng buộc dữ liệu: ${err.constraint || err.message}`,
             400,
             err?.stack,
+        );
+        return res.status(resErr.statusCode).json(resErr);
+    }
+    if (err?.code === "22P02") {
+        const resErr = responseError(
+            "Giá trị tham số không đúng định dạng",
+            400,
         );
         return res.status(resErr.statusCode).json(resErr);
     }

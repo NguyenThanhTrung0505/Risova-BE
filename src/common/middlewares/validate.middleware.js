@@ -1,3 +1,11 @@
+const override = (req, key, value) =>
+    Object.defineProperty(req, key, {
+        value,
+        writable: true,
+        configurable: true,
+        enumerable: true,
+    });
+
 export const validate = (schema) => (req, res, next) => {
     try {
         const parsed = schema.parse({
@@ -6,9 +14,9 @@ export const validate = (schema) => (req, res, next) => {
             query: req.query,
             params: req.params,
         });
-        if (parsed.body) req.body = parsed.body;
-        if (parsed.query) req.query = parsed.query;
-        if (parsed.params) req.params = parsed.params;
+        if (parsed.body !== undefined) req.body = parsed.body;
+        if (parsed.query !== undefined) override(req, "query", parsed.query);
+        if (parsed.params !== undefined) override(req, "params", parsed.params);
         next();
     } catch (error) {
         next(error);

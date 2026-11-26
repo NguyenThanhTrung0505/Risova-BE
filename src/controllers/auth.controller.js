@@ -4,14 +4,8 @@ import authService from "../services/auth.service.js";
 const authController = {
     login: async (req, res, next) => {
         try {
-            const { email, password } = req.body;
-            if (!email || !password) {
-                return res.status(400).json({
-                    message: "Vui lòng nhập email và mật khẩu!",
-                });
-            }
-            const results = await authService.login(req.body);
-            const resData = responseSuccess(results);
+            const results = await authService.login(req.body, req.ip);
+            const resData = responseSuccess(results, "Đăng nhập thành công");
             res.status(resData.statusCode).json(resData);
         } catch (error) {
             next(error);
@@ -19,16 +13,12 @@ const authController = {
     },
     forgotPassword: async (req, res, next) => {
         try {
-            const { email } = req.body;
-            await authService.forgotPassword(email);
-            if (!email) {
-                return res.status(400).json({
-                    message: "Vui lòng nhập email!",
-                });
-            }
-            res.status(200).json({
-                message: "Nếu email tồn tại, mã OTP sẽ được gửi.",
-            });
+            await authService.forgotPassword(req.body.email, req.ip);
+            const resData = responseSuccess(
+                null,
+                "Nếu email tồn tại, mã OTP sẽ được gửi.",
+            );
+            res.status(resData.statusCode).json(resData);
         } catch (error) {
             next(error);
         }
@@ -36,13 +26,15 @@ const authController = {
     verifyOtp: async (req, res, next) => {
         try {
             const { email, otp } = req.body;
-            if (!email || !otp)
-                return res.status(400).json({ message: "Thiếu thông tin!" });
-            const { resetToken } = await authService.verifyOtp({ email, otp });
-            res.status(200).json({
-                message: "Xác thực OTP thành công",
-                data: { resetToken },
-            });
+            const { resetToken } = await authService.verifyOtp(
+                { email, otp },
+                req.ip,
+            );
+            const resData = responseSuccess(
+                { resetToken },
+                "Xác thực OTP thành công",
+            );
+            res.status(resData.statusCode).json(resData);
         } catch (error) {
             next(error);
         }
@@ -50,10 +42,12 @@ const authController = {
     resetPassword: async (req, res, next) => {
         try {
             const { resetToken, newPassword } = req.body;
-            if (!resetToken || !newPassword)
-                return res.status(400).json({ message: "Thiếu thông tin!" });
-            await authService.resetPassword({ resetToken, newPassword });
-            res.status(200).json({ message: "Đổi mật khẩu thành công!" });
+            await authService.resetPassword(
+                { resetToken, newPassword },
+                req.ip,
+            );
+            const resData = responseSuccess(null, "Đổi mật khẩu thành công!");
+            res.status(resData.statusCode).json(resData);
         } catch (error) {
             next(error);
         }

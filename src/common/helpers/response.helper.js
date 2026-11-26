@@ -1,4 +1,4 @@
-import { statusCodes } from "./statusCode.helper";
+import { statusCodes } from "./statusCode.helper.js";
 
 export const responseSuccess = (
     data = null,

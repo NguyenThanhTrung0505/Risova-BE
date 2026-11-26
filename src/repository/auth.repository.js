@@ -49,6 +49,21 @@ const authRepository = {
     updatePassword: async (userId, passwordHash) => {
         return await db.orm.public.Users.where({ id: userId }).update({
             passwordHash,
+            mustChangePassword: false,
+            failedLoginAttempts: 0,
+        });
+    },
+
+    recordLoginFailure: async (user) => {
+        return await db.orm.public.Users.where({ id: user.id }).update({
+            failedLoginAttempts: Number(user.failedLoginAttempts || 0) + 1,
+        });
+    },
+
+    recordLoginSuccess: async (userId) => {
+        return await db.orm.public.Users.where({ id: userId }).update({
+            failedLoginAttempts: 0,
+            lastLoginAt: new Date(),
         });
     },
 };

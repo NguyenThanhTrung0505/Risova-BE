@@ -9,6 +9,10 @@ import errorHandler from "./src/common/helpers/error.helper.js";
 import swaggerUi from "swagger-ui-express";
 import swaggerSpec from "./swagger.js";
 
+BigInt.prototype.toJSON = function () {
+    return this.toString();
+};
+
 const app = express();
 const port = process.env.PORT || 3000;
 
@@ -26,6 +30,8 @@ app.use(
 const limiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 500,
+    standardHeaders: true,
+    legacyHeaders: false,
     message: {
         status: "error",
         statusCode: 429,

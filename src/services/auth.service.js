@@ -3,33 +3,54 @@ import jwt from "jsonwebtoken";
 import authRepository from "../repository/auth.repository.js";
 import crypto from "crypto";
 import transporter from "../common/helpers/mailer.helper.js";
+import { recordAudit } from "../common/helpers/audit.helper.js";
+import {
+    AppError,
+    UnAuthorizedException,
+    ForbiddenException,
+} from "../common/helpers/error.helper.js";
+
+const OTP_TTL_MS = 5 * 60 * 1000;
+const RESET_TTL_MS = 10 * 60 * 1000;
+const RESEND_COOLDOWN_MS = 60 * 1000;
+const MAX_OTP_ATTEMPTS = 5;
+const BCRYPT_ROUNDS = 10;
+
+const FAKE_HASH = bcrypt.hashSync("fake-password-for-timing", BCRYPT_ROUNDS);
+
 const hashOtp = (otp) =>
     crypto
         .createHmac("sha256", process.env.OTP_SECRET)
         .update(otp)
         .digest("hex");
+
 const authService = {
-    login: async (data) => {
-        const user = await authRepository.findUser(data.email);
-        if (!user) {
-            const error = new Error("Email hoặc mật khẩu không chính xác!");
-            error.statusCode = 401;
-            throw error;
-        }
-        const isPasswordValid = await bcrypt.compare(
-            data.password,
-            user.passwordHash,
+    login: async ({ email, password }, ip) => {
+        const user = await authRepository.findUser(email);
+        const ok = await bcrypt.compare(
+            password,
+            user?.passwordHash ?? FAKE_HASH,
         );
-        if (!isPasswordValid) {
-            const error = new Error("Email hoặc mật khẩu không chính xác!");
-            error.statusCode = 401;
-            throw error;
+        if (!user || !ok) {
+            if (user) {
+                await authRepository.recordLoginFailure(user);
+                await recordAudit({
+                    userId: user.id,
+                    action: "LOGIN_FAILED",
+                    entityType: "USER",
+                    entityId: user.id,
+                    ipAddress: ip,
+                });
+            }
+            throw new UnAuthorizedException(
+                "Email hoặc mật khẩu không chính xác!",
+                401,
+            );
         }
         if (!user.isActive) {
-            const error = new Error("Tài khoản đã bị vô hiệu hóa!");
-            error.statusCode = 403;
-            throw error;
+            throw new ForbiddenException("Tài khoản đã bị vô hiệu hóa!");
         }
+        await authRepository.recordLoginSuccess(user.id);
         const token = jwt.sign(
             {
                 id: user.id,
@@ -39,29 +60,37 @@ const authService = {
             process.env.JWT_SECRET,
             {
                 expiresIn: process.env.JWT_EXPIRES_IN || "1d",
+                algorithm: "HS256",
             },
         );
         delete user.passwordHash;
+        await recordAudit({
+            userId: user.id,
+            action: "LOGIN",
+            entityType: "USER",
+            entityId: user.id,
+            ipAddress: ip,
+        });
         return { user, token };
     },
-    forgotPassword: async (email) => {
+
+    forgotPassword: async (email, ip) => {
         const user = await authRepository.findUser(email);
         if (!user || !user.isActive) return;
         const existing = await authRepository.findPasswordForget(user.id);
         if (
             existing &&
-            Date.now() - new Date(existing.lastSentAt).getTime() < 60 * 1000
+            Date.now() - new Date(existing.lastSentAt).getTime() <
+                RESEND_COOLDOWN_MS
         ) {
-            const error = new Error("Vui lòng chờ 60 giây trước khi gửi lại");
-            error.statusCode = 429;
-            throw error;
+            throw new AppError("Vui lòng chờ 60 giây trước khi gửi lại", 429);
         }
         const otp = crypto.randomInt(100000, 1000000).toString();
         const otpHash = hashOtp(otp);
         await authRepository.saveOtp({
             userId: user.id,
             tokenHash: otpHash,
-            expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+            expiresAt: new Date(Date.now() + OTP_TTL_MS),
         });
         await transporter.sendMail({
             from: process.env.EMAIL_USER,
@@ -75,25 +104,29 @@ const authService = {
                 <p>Không chia sẻ mã này với bất kỳ ai.</p>
             `,
         });
+        await recordAudit({
+            userId: user.id,
+            action: "FORGOT_PASSWORD_REQUEST",
+            entityType: "USER",
+            entityId: user.id,
+            ipAddress: ip,
+        });
     },
-    verifyOtp: async ({ email, otp }) => {
-        const invalid = () => {
-            const error = new Error("OTP không hợp lệ hoặc đã hết hạn");
-            error.statusCode = 400;
-            return error;
-        };
+
+    verifyOtp: async ({ email, otp }, ip) => {
+        const invalid = () =>
+            new AppError("OTP không hợp lệ hoặc đã hết hạn", 400);
         const user = await authRepository.findUser(email);
-        if (!user) throw invalid();
+        if (!user || !user.isActive) throw invalid();
         const record = await authRepository.findPasswordForget(user.id);
         if (!record || record.isUsed || new Date(record.expiresAt) < new Date())
             throw invalid();
 
-        if (record.failedAttempts >= 5) {
-            const error = new Error(
+        if (record.failedAttempts >= MAX_OTP_ATTEMPTS) {
+            throw new AppError(
                 "Bạn đã nhập sai quá nhiều lần, vui lòng yêu cầu mã mới",
+                429,
             );
-            error.statusCode = 429;
-            throw error;
         }
         const a = Buffer.from(hashOtp(otp));
         const b = Buffer.from(record.tokenHash);
@@ -109,18 +142,16 @@ const authService = {
                 .createHash("sha256")
                 .update(resetToken)
                 .digest("hex"),
-            resetExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+            resetExpiresAt: new Date(Date.now() + RESET_TTL_MS),
         });
         return { resetToken };
     },
-    resetPassword: async ({ resetToken, newPassword }) => {
-        const invalid = () => {
-            const error = new Error(
+    resetPassword: async ({ resetToken, newPassword }, ip) => {
+        const invalid = () =>
+            new AppError(
                 "Phiên đặt lại mật khẩu không hợp lệ hoặc đã hết hạn",
+                400,
             );
-            error.statusCode = 400;
-            return error;
-        };
 
         const tokenHash = crypto
             .createHash("sha256")
@@ -130,15 +161,23 @@ const authService = {
 
         if (
             !record ||
+            !record.isUsed ||
             !record.resetExpiresAt ||
             new Date(record.resetExpiresAt) < new Date()
         ) {
             throw invalid();
         }
 
-        const passwordHash = await bcrypt.hash(newPassword, 10);
+        const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
         await authRepository.updatePassword(record.userId, passwordHash);
         await authRepository.deleteByUserId(record.userId);
+        await recordAudit({
+            userId: record.userId,
+            action: "RESET_PASSWORD_SELF",
+            entityType: "USER",
+            entityId: record.userId,
+            ipAddress: ip,
+        });
     },
 };
 

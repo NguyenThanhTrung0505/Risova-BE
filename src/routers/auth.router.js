@@ -1,32 +1,51 @@
 import express from "express";
 import rateLimit from "express-rate-limit";
+import { z } from "zod";
 import authController from "../controllers/auth.controller.js";
+import { validate } from "../common/middlewares/validate.middleware.js";
 
 const authRouter = express.Router();
 
-const loginLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    limit: 20,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: {
-        status: "error",
-        statusCode: 429,
-        message: "Quá nhiều lần thử, vui lòng thử lại sau 15 phút",
-    },
+const limiter = (limit) =>
+    rateLimit({
+        windowMs: 15 * 60 * 1000,
+        limit,
+        standardHeaders: true,
+        legacyHeaders: false,
+        message: {
+            status: "error",
+            statusCode: 429,
+            message: "Quá nhiều lần thử, vui lòng thử lại sau 15 phút",
+        },
+    });
+const loginLimiter = limiter(20);
+const otpLimiter = limiter(10);
+
+const email = z.string().trim().toLowerCase().email().max(100);
+const password = z.string().min(6, "Mật khẩu tối thiểu 6 ký tự").max(72);
+const loginSchema = z.object({
+    body: z.object({ email, password: z.string().min(1).max(72) }),
+});
+const forgotSchema = z.object({ body: z.object({ email }) });
+const verifyOtpSchema = z.object({
+    body: z.object({
+        email,
+        otp: z
+            .string()
+            .trim()
+            .regex(/^\d{6}$/, "OTP gồm 6 chữ số"),
+    }),
+});
+const resetSchema = z.object({
+    body: z.object({
+        resetToken: z
+            .string()
+            .trim()
+            .regex(/^[a-f0-9]{64}$/, "Token không hợp lệ"),
+        newPassword: password,
+    }),
 });
 
-const otpLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    limit: 10,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: {
-        status: "error",
-        statusCode: 429,
-        message: "Quá nhiều lần thử, vui lòng thử lại sau 15 phút",
-    },
-});
 /**
  * @swagger
  * /api/auth/login:
@@ -62,7 +81,12 @@ const otpLimiter = rateLimit({
  *       429:
  *         description: Quá số lần đăng nhập cho phép (Rate limit)
  */
-authRouter.post("/login", loginLimiter, authController.login);
+authRouter.post(
+    "/login",
+    loginLimiter,
+    validate(loginSchema),
+    authController.login,
+);
 /**
  * @swagger
  * /api/auth/forgot-password:
@@ -91,7 +115,12 @@ authRouter.post("/login", loginLimiter, authController.login);
  *       429:
  *         description: Gửi yêu cầu OTP quá nhanh (Rate limit)
  */
-authRouter.post("/forgot-password", otpLimiter, authController.forgotPassword);
+authRouter.post(
+    "/forgot-password",
+    otpLimiter,
+    validate(forgotSchema),
+    authController.forgotPassword,
+);
 /**
  * @swagger
  * /api/auth/verify-otp:
@@ -124,7 +153,12 @@ authRouter.post("/forgot-password", otpLimiter, authController.forgotPassword);
  *       429:
  *         description: Thử OTP quá số lần cho phép (Rate limit)
  */
-authRouter.post("/verify-otp", otpLimiter, authController.verifyOtp);
+authRouter.post(
+    "/verify-otp",
+    otpLimiter,
+    validate(verifyOtpSchema),
+    authController.verifyOtp,
+);
 /**
  * @swagger
  * /api/auth/reset-password:
@@ -162,6 +196,11 @@ authRouter.post("/verify-otp", otpLimiter, authController.verifyOtp);
  *       429:
  *         description: Thao tác quá số lần cho phép (Rate limit)
  */
-authRouter.post("/reset-password", otpLimiter, authController.resetPassword);
+authRouter.post(
+    "/reset-password",
+    otpLimiter,
+    validate(resetSchema),
+    authController.resetPassword,
+);
 
 export default authRouter;
