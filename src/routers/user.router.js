@@ -19,18 +19,42 @@ const specialtySchema = z.object({
     body: userSpecialtySchema,
 });
 
+const registerSchema = z.object({
+    body: z.object({
+        employeeCode: z.string().trim().min(1).max(30),
+        fullName: z.string().trim().min(1).max(100),
+        email: z
+            .email("Email không hợp lệ")
+            .transform((val) => val.toLowerCase())
+            .min(1)
+            .max(100),
+        password: z.string().min(6, "Mật khẩu tối thiểu 6 ký tự").max(72),
+        phone: z.string().trim().max(20).nullish(),
+        role: z.enum(USER_ROLES),
+        isAvailable: z.boolean().default(true),
+        specialties: z.array(userSpecialtySchema).max(20).optional(),
+    }),
+});
+const idParamSchema = z.object({
+    params: z.object({ id: z.coerce.number().int().positive() }),
+});
+
 const updateUserSchema = z.object({
     params: z.object({
         id: z.coerce.number().int().positive(),
     }),
     body: z.object({
         employeeCode: z.string().trim().min(1).max(100).optional(),
-        fullMame: z.string().trim().min(1).max(100).optional(),
-        email: z.string().trim().min(1).max(100).optional(),
+        fullName: z.string().trim().min(1).max(100).optional(),
+        email: z
+            .email("Email không hợp lệ")
+            .transform((val) => val.toLowerCase())
+            .max(100)
+            .optional(),
         phone: z.string().trim().max(20).nullish(),
         role: z.enum(USER_ROLES).optional(),
         isAvailable: z.boolean().optional(),
-        specialties: z.array(userSpecialtySchema).optional(),
+        specialties: z.array(userSpecialtySchema).max(20).optional(),
     }),
 });
 

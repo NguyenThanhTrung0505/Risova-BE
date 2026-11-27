@@ -21,7 +21,10 @@ const limiter = (limit) =>
 const loginLimiter = limiter(20);
 const otpLimiter = limiter(10);
 
-const email = z.string().trim().toLowerCase().email().max(100);
+const email = z
+    .email("Email không hợp lệ")
+    .transform((val) => val.toLowerCase())
+    .max(100);
 const password = z.string().min(6, "Mật khẩu tối thiểu 6 ký tự").max(72);
 const loginSchema = z.object({
     body: z.object({ email, password: z.string().min(1).max(72) }),
