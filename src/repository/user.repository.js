@@ -62,13 +62,12 @@ const userRepository = {
             })),
         };
     },
-    getMeDirectory: async (id) => {
-        return await db.orm.public.Users.where({
-            id: id,
-            isAvailable: true,
-        })
-            .select("id", "employeeCode", "fullName", "role", "isActive")
-            .first();
+
+    getDirectory: async () => {
+        return await db.orm.public.Users.where({ isActive: true })
+            .select("id", "employeeCode", "fullName", "role", "isAvailable")
+            .orderBy((u) => u.fullName.asc())
+            .all();
     },
     updateProfile: async ({ data, userId }) => {
         return await db.orm.public.Users.where({ id: userId }).update({

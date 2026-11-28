@@ -2,26 +2,44 @@ import { db } from "../prisma/db.ts";
 
 const scheduleRepository = {
     findAll: async () => {
-        const [schedules, assets, specialties] = await Promise.all([
-            db.orm.public.MaintenanceSchedules.where({ isActive: true }).all(),
-            db.orm.public.Assets.all(),
-            db.orm.public.Specialties.all(),
+        const schedules = await db.orm.public.MaintenanceSchedules.where({
+            isActive: true,
+        }).all();
+        const assetIds = [...new Set(schedules.map((x) => x.assetId))];
+        const specIds = [
+            ...new Set(schedules.map((x) => x.assignedSpecialtyId)),
+        ];
+        const [assets, specialties] = await Promise.all([
+            assetIds.length
+                ? db.orm.public.Assets.where((a) => a.id.in(assetIds)).all()
+                : [],
+            specIds.length
+                ? db.orm.public.Specialties.where((x) => x.id.in(specIds)).all()
+                : [],
         ]);
-
         const assetMap = new Map(assets.map((a) => [a.id, a]));
-        const specMap = new Map(specialties.map((s) => [s.id, s]));
-
-        return schedules.map((s) => ({
-            ...s,
-            assetCode: assetMap.get(s.assetId)?.assetCode,
-            assetName: assetMap.get(s.assetId)?.name,
-            currentAssetMeter: assetMap.get(s.assetId)?.currentMeter,
-            specialtyName: specMap.get(s.assignedSpecialtyId)?.name,
+        const specMap = new Map(specialties.map((x) => [x.id, x]));
+        return schedules.map((x) => ({
+            ...x,
+            assetCode: assetMap.get(x.assetId)?.assetCode,
+            assetName: assetMap.get(x.assetId)?.name,
+            assetStatus: assetMap.get(x.assetId)?.status,
+            currentAssetMeter: assetMap.get(x.assetId)?.currentMeter,
+            specialtyName: specMap.get(x.assignedSpecialtyId)?.name,
         }));
     },
 
-    findById: async (id) => {
-        return await db.orm.public.MaintenanceSchedules.where({
+    findScheduleIdsWithOpenWorkOrders: async () => {
+        const rows = await db.orm.public.WorkOrders.where((w) =>
+            w.status.notIn(["COMPLETED", "CLOSED", "CANCELLED"]),
+        )
+            .select("scheduleId")
+            .all();
+        return new Set(rows.map((r) => r.scheduleId).filter((v) => v != null));
+    },
+
+    findById: async (id, tx = db) => {
+        return await tx.orm.public.MaintenanceSchedules.where({
             id: Number(id),
         }).first();
     },
@@ -32,10 +50,10 @@ const scheduleRepository = {
         }).all();
     },
 
-    create: async (data, parts = []) => {
-        const created = await db.orm.public.MaintenanceSchedules.create(data);
+    create: async (data, parts = [], tx = db) => {
+        const created = await tx.orm.public.MaintenanceSchedules.create(data);
         for (const p of parts) {
-            await db.orm.public.ScheduleParts.create({
+            await tx.orm.public.ScheduleParts.create({
                 scheduleId: created.id,
                 partId: p.partId,
                 quantity: p.quantity,

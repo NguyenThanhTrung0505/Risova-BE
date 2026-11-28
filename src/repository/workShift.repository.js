@@ -6,6 +6,12 @@ const workShiftRepository = {
             id: Number(id),
         }).first();
     },
+    count: async () => {
+        const r = await db.orm.public.WorkShifts.aggregate((a) => ({
+            total: a.count(),
+        }));
+        return Number(r.total);
+    },
     getAll: async ({ limit, offset }) => {
         return await db.orm.public.WorkShifts.limit(limit).offset(offset).all();
     },
@@ -31,47 +37,48 @@ const workShiftRepository = {
     },
 
     getUserWorkShift: async ({ id, limit, offset }) => {
-        const Users = await db.orm.public.UserShifts.where({
+        const rows = await db.orm.public.UserShifts.where({
             shiftId: Number(id),
         })
             .include("user")
+            .orderBy((u) => u.workDate.desc())
             .limit(limit)
             .offset(offset)
             .all();
-        return (
-            Users?.map((item) => {
-                return item.user;
-            }) || []
-        );
+        return (rows || []).map((r) => ({
+            userShiftId: r.id,
+            workDate: r.workDate,
+            id: r.user?.id,
+            employeeCode: r.user?.employeeCode,
+            fullName: r.user?.fullName,
+            role: r.user?.role,
+            isActive: r.user?.isActive,
+        }));
     },
 
     addUserWorkShift: async ({ id, data }) => {
+        const workDate = new Date(data.workDate);
         const check = await db.orm.public.UserShifts.where({
-            userId: data.userId,
-            shiftId: id,
-            workDate: data.workDate,
+            userId: Number(data.userId),
+            workDate,
         }).first();
         if (check) {
             return false;
         }
         return await db.orm.public.UserShifts.create({
-            userId: data.userId,
-            shiftId: id,
-            workDate: data.workDate,
+            userId: Number(data.userId),
+            shiftId: Number(id),
+            workDate,
         });
     },
 
-    deleteUserWorkShift: async ({ id, userId }) => {
-        const userShifts = await db.orm.public.UserShifts.where({
-            userId: Number(userId),
-        }).first();
-        if (!userShifts) {
-            return false;
-        }
-        return db.orm.public.UserShifts.where({
-            shiftId: Number(id),
-            userId: Number(userId),
-        }).delete();
+    deleteUserWorkShift: async ({ id, userId, workDate }) => {
+        const where = { shiftId: Number(id), userId: Number(userId) };
+        if (workDate) where.workDate = new Date(workDate);
+        const existing = await db.orm.public.UserShifts.where(where).first();
+        if (!existing) return false;
+        await db.orm.public.UserShifts.where(where).deleteAll();
+        return true;
     },
 };
 export default workShiftRepository;

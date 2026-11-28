@@ -114,7 +114,7 @@ auditRouter.get(
  */
 auditRouter.get(
     "/:id",
-    authorizeRoles("MANAGER"),
+    authorizeRoles("ADMIN"),
     validate(auditIdSchema),
     auditController.findById,
 );

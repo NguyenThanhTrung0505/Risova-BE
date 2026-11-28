@@ -17,6 +17,27 @@ import {
     createNotifications,
 } from "../common/helpers/notification.helper.js";
 
+// Báo tồn kho thấp chỉ khi vừa tụt qua mức tối thiểu và còn báo cả khi đang nhập kho mà tồn vẫn thấp
+const notifyLowStockIfCrossed = async (part, oldStock, newStock, tx) => {
+    const min = Number(part.minStockLevel);
+    if (!(oldStock > min && newStock <= min)) return;
+    const [managerIds, inventoryStaffIds] = await Promise.all([
+        userRepository.findManagerIds(),
+        userRepository.findInventoryStaffIds(),
+    ]);
+    await createNotifications(
+        [...managerIds, ...inventoryStaffIds],
+        {
+            title: "Cảnh báo tồn kho thấp",
+            body: `Vật tư ${part.partCode} - ${part.name} chỉ còn ${newStock} ${part.unit} (tối thiểu ${min})`,
+            type: "LOW_STOCK",
+            refType: "SPARE_PART",
+            refId: part.id,
+        },
+        tx,
+    );
+};
+
 const inventoryService = {
     getParts: async (query) => {
         const { page, limit, offset } = parsePagination(query);
@@ -136,49 +157,9 @@ const inventoryService = {
                 },
                 tx,
             );
-            if (newStock <= Number(part.minStockLevel)) {
-                const managerIds = await userRepository.findManagerIds();
-                const inventoryStaffIds =
-                    await userRepository.findInventoryStaffIds();
-                const allIds = [...managerIds, ...inventoryStaffIds];
-                if (managerIds.length > 0) {
-                    await createNotifications(
-                        allIds,
-                        {
-                            title: "Cảnh báo vật tư sắp hết",
-                            body: `Vật tư ${part.partCode} - ${part.name} chỉ còn ${newStock} ${part.unit}`,
-                            type: "LOW_STOCK",
-                            refType: "SPARE_PART",
-                            refId: partId,
-                        },
-                        tx,
-                    );
-                }
-            }
-            const wasLowStock = currentStock <= Number(part.minStockLevel);
-            const isLowStock = newStock <= Number(part.minStockLevel);
-            if (!wasLowStock && isLowStock) {
-                const managerIds = await userRepository.findManagerIds();
-                const inventoryStaffIds =
-                    await userRepository.findInventoryStaffIds();
-                const allIds = [...managerIds, ...inventoryStaffIds];
-                if (allIds.length > 0) {
-                    await createNotifications(
-                        allIds,
-                        {
-                            title: "Cảnh báo tồn kho thấp",
-                            body: `Vật tư ${part.partCode} - ${part.name} đã xuống dưới mức tồn tối thiểu`,
-                            type: "LOW_STOCK",
-                            refType: "SPARE_PART",
-                            refId: partId,
-                        },
-                        tx,
-                    );
-                }
-            }
+            await notifyLowStockIfCrossed(part, currentStock, newStock, tx);
             return {
                 part: await inventoryRepository.findPartById(partId, tx),
-                transaction: txn,
             };
         });
     },
@@ -222,9 +203,13 @@ const inventoryService = {
             }
             const currentStock = Number(part.quantityInStock);
             const currentReserved = Number(part.reservedQuantity);
-            if (issueQty > currentStock) {
+            const reservedByOthers = Math.max(
+                0,
+                currentReserved - Number(woPart.quantityNeeded),
+            );
+            if (issueQty > currentStock - reservedByOthers) {
                 throw new AppError(
-                    `Tồn kho không đủ (Hiện có: ${currentStock} ${part.unit})`,
+                    `Tồn kho khả dụng không đủ (Hiện có: ${currentStock} ${part.unit}, đã giữ chỗ cho phiếu khác: ${reservedByOthers})`,
                     409,
                 );
             }
@@ -274,6 +259,7 @@ const inventoryService = {
                 },
                 tx,
             );
+            await notifyLowStockIfCrossed(part, currentStock, newStock, tx);
             if (wo.assignedTo) {
                 await createNotification(
                     {

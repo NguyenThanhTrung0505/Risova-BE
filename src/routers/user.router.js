@@ -19,26 +19,6 @@ const specialtySchema = z.object({
     body: userSpecialtySchema,
 });
 
-const registerSchema = z.object({
-    body: z.object({
-        employeeCode: z.string().trim().min(1).max(30),
-        fullName: z.string().trim().min(1).max(100),
-        email: z
-            .email("Email không hợp lệ")
-            .transform((val) => val.toLowerCase())
-            .min(1)
-            .max(100),
-        password: z.string().min(6, "Mật khẩu tối thiểu 6 ký tự").max(72),
-        phone: z.string().trim().max(20).nullish(),
-        role: z.enum(USER_ROLES),
-        isAvailable: z.boolean().default(true),
-        specialties: z.array(userSpecialtySchema).max(20).optional(),
-    }),
-});
-const idParamSchema = z.object({
-    params: z.object({ id: z.coerce.number().int().positive() }),
-});
-
 const updateUserSchema = z.object({
     params: z.object({
         id: z.coerce.number().int().positive(),
@@ -47,15 +27,37 @@ const updateUserSchema = z.object({
         employeeCode: z.string().trim().min(1).max(100).optional(),
         fullName: z.string().trim().min(1).max(100).optional(),
         email: z
+            .string()
             .email("Email không hợp lệ")
+            .max(100, "Email không được vượt quá 100 ký tự")
             .transform((val) => val.toLowerCase())
-            .max(100)
             .optional(),
         phone: z.string().trim().max(20).nullish(),
         role: z.enum(USER_ROLES).optional(),
         isAvailable: z.boolean().optional(),
         specialties: z.array(userSpecialtySchema).max(20).optional(),
     }),
+});
+
+const registerSchema = z.object({
+    body: z.object({
+        employeeCode: z.string().trim().min(1).max(30),
+        fullName: z.string().trim().min(1).max(100),
+        email: z
+            .string()
+            .email("Email không hợp lệ")
+            .max(100, "Email không được vượt quá 100 ký tự")
+            .transform((val) => val.toLowerCase()),
+        password: z.string().min(6, "Mật khẩu tối thiểu 6 ký tự").max(72),
+        phone: z.string().trim().max(20).nullish(),
+        role: z.enum(USER_ROLES),
+        isAvailable: z.boolean().default(true),
+        specialties: z.array(userSpecialtySchema).max(20).optional(),
+    }),
+});
+
+const idParamSchema = z.object({
+    params: z.object({ id: z.coerce.number().int().positive() }),
 });
 
 const updateMyUserSchema = z.object({
@@ -77,10 +79,18 @@ const shiftSchema = z.object({
 });
 
 const changePasswordSchema = z.object({
-    body: z.object({
-        oldPassword: z.string().min(1),
-        newPassword: z.string().min(6, "Mật khẩu mới tối thiểu 6 ký tự"),
-    }),
+    body: z
+        .object({
+            oldPassword: z.string().min(1).max(72),
+            newPassword: z
+                .string()
+                .min(6, "Mật khẩu mới tối thiểu 6 ký tự")
+                .max(72),
+        })
+        .refine((d) => d.oldPassword !== d.newPassword, {
+            message: "Mật khẩu mới phải khác mật khẩu cũ",
+            path: ["newPassword"],
+        }),
 });
 
 const removeSpecialtySchema = z.object({
@@ -316,6 +326,7 @@ userRouter.post(
 userRouter.get(
     "/:id",
     authorizeRoles("ADMIN", "MANAGER"),
+    validate(idParamSchema),
     userController.getOneUser,
 );
 /**
@@ -499,7 +510,7 @@ userRouter.delete(
 userRouter.post(
     "/register",
     authorizeRoles("ADMIN"),
-    validate(updateUserSchema),
+    validate(registerSchema),
     userController.register,
 );
 /**

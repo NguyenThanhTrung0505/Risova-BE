@@ -31,15 +31,15 @@ const deviceIngestSchema = z.object({
     }),
 });
 
-const thresholdSchema = z.object({
-    params: z.object({ assetId: z.coerce.number().int().positive() }),
-    body: z.object({
-        metricType: z.string().min(1).max(50),
-        unit: z.string().min(1).max(20),
-        warningLimit: z.number(),
-        dangerLimit: z.number(),
-    }),
-});
+// const thresholdSchema = z.object({
+//     params: z.object({ assetId: z.coerce.number().int().positive() }),
+//     body: z.object({
+//         metricType: z.string().min(1).max(50),
+//         unit: z.string().min(1).max(20),
+//         warningLimit: z.number(),
+//         dangerLimit: z.number(),
+//     }),
+// });
 
 const alertStatusSchema = z.object({
     params: z.object({ id: z.coerce.number().int().positive() }),

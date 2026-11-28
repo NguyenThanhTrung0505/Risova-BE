@@ -6,6 +6,12 @@ const specialtiesRepository = {
             id: Number(id),
         }).first();
     },
+    count: async () => {
+        const r = await db.orm.public.Specialties.aggregate((a) => ({
+            total: a.count(),
+        }));
+        return Number(r.total);
+    },
     getAll: async ({ limit, offset }) => {
         return await db.orm.public.Specialties.limit(limit)
             .offset(offset)

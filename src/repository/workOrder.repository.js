@@ -1,84 +1,68 @@
-import { or } from "@prisma/orm-postgres/orm-client";
+import { and, or } from "@prisma/orm-postgres/orm-client";
 import { db } from "../prisma/db.ts";
+import { ACTIVE_WO_STATUSES } from "../common/constants/enums.js";
+
+const buildQuery = async (filter) => {
+    let query = db.orm.public.WorkOrders;
+    const {
+        status,
+        woType,
+        priority,
+        assetId,
+        assignedTo,
+        reportedBy,
+        from,
+        to,
+        overdue,
+        search,
+    } = filter;
+    const conditions = {};
+    if (status) conditions.status = status;
+    if (woType) conditions.woType = woType;
+    if (priority) conditions.priority = priority;
+    if (assetId) conditions.assetId = Number(assetId);
+    if (assignedTo) conditions.assignedTo = Number(assignedTo);
+    if (reportedBy) conditions.reportedBy = Number(reportedBy);
+    if (Object.keys(conditions).length) query = query.where(conditions);
+    if (from) query = query.where((wo) => wo.createdAt.gte(new Date(from)));
+    if (to) query = query.where((wo) => wo.createdAt.lt(new Date(to)));
+    if (overdue) {
+        // work_orders KHÔNG có cột due_date -> dùng scheduled_end làm hạn hoàn thành
+        query = query.where((wo) =>
+            and(
+                wo.scheduledEnd.lt(new Date()),
+                wo.status.notIn(["COMPLETED", "CLOSED", "CANCELLED"]),
+            ),
+        );
+    }
+    if (search?.trim()) {
+        const keyword = search.trim();
+        const assets = await db.orm.public.Assets.where((a) =>
+            a.assetCode.ilike(keyword),
+        )
+            .select("id")
+            .all();
+        const assetIds = assets.map((a) => a.id);
+        query = query.where((wo) =>
+            or(
+                wo.woCode.ilike(keyword),
+                wo.title.ilike(keyword),
+                ...(assetIds.length ? [wo.assetId.in(assetIds)] : []),
+            ),
+        );
+    }
+    return query;
+};
 
 const workOrderRepository = {
     count: async (filter) => {
-        const conditions = {};
-        if (filter.status) conditions.status = filter.status;
-        if (filter.woType) conditions.woType = filter.woType;
-        if (filter.priority) conditions.priority = filter.priority;
-        if (filter.assetId) conditions.assetId = Number(filter.assetId);
-        if (filter.assignedTo)
-            conditions.assignedTo = Number(filter.assignedTo);
-        if (filter.reportedBy)
-            conditions.reportedBy = Number(filter.reportedBy);
-        const result = await db.orm.public.WorkOrders.where(
-            conditions,
-        ).aggregate((a) => {
-            return {
-                total: a.count(),
-            };
-        });
-
-        return result.total;
+        const query = await buildQuery(filter);
+        const result = await query.aggregate((a) => ({ total: a.count() }));
+        return Number(result.total);
     },
+
     findAll: async ({ filter, limit, offset }) => {
-        let query = db.orm.public.WorkOrders;
-        const {
-            status,
-            woType,
-            priority,
-            assetId,
-            assignedTo,
-            reportedBy,
-            from,
-            to,
-            overdue,
-            search,
-        } = filter;
-
-        const conditions = {};
-        if (status) conditions.status = status;
-        if (woType) conditions.woType = woType;
-        if (priority) conditions.priority = priority;
-        if (assetId) conditions.assetId = Number(assetId);
-        if (assignedTo) conditions.assignedTo = Number(assignedTo);
-        if (reportedBy) conditions.reportedBy = Number(reportedBy);
-        if (Object.keys(conditions).length) {
-            query = query.where(conditions);
-        }
-        if (from) {
-            query = query.where((wo) => wo.createdAt.gte(new Date(from)));
-        }
-        if (to) {
-            query = query.where((wo) => wo.createdAt.lt(new Date(to)));
-        }
-        if (overdue) {
-            query = query.where((wo) =>
-                and(
-                    wo.dueDate.lt(new Date()),
-                    wo.status.notIn(["COMPLETED", "CLOSED", "CANCELLED"]),
-                ),
-            );
-        }
-        if (search?.trim()) {
-            const keyword = `%${search.trim()}%`;
-            const assets = await db.orm.public.Assets.where((a) =>
-                a.assetCode.ilike(keyword),
-            )
-                .select("id")
-                .all();
-
-            const assetIds = assets.map((a) => a.id);
-            query = query.where((wo) =>
-                or(
-                    wo.woCode.ilike(keyword),
-                    wo.title.ilike(keyword),
-                    ...(assetIds.length ? [wo.assetId.in(assetIds)] : []),
-                ),
-            );
-        }
-
+        const query = await buildQuery(filter);
         const orders = await query
             .orderBy((wo) => wo.id.desc())
             .offset(offset)
@@ -88,6 +72,7 @@ const workOrderRepository = {
         // 6. Lấy thông tin liên quan
         const assetIds = [...new Set(orders.map((wo) => wo.assetId))];
 
+        // nào không có thì bỏ faltMap làm mảng kiểu [{}] khác với map thường
         const userIds = [
             ...new Set(
                 orders.flatMap((wo) =>
@@ -121,7 +106,6 @@ const workOrderRepository = {
             reporterName: userMap.get(wo.reportedBy)?.fullName || null,
         }));
     },
-
     findByIdFull: async (id, tx = db) => {
         const woId = Number(id);
         const wo = await tx.orm.public.WorkOrders.where({ id: woId }).first();
@@ -343,43 +327,61 @@ const workOrderRepository = {
         ).length;
     },
 
-    updateWorkOrder: async (id, data) => {
-        return await db.orm.public.WorkOrders.where({ id: Number(id) }).update(
+    updateWorkOrder: async (id, data, tx = db) => {
+        return await tx.orm.public.WorkOrders.where({ id: Number(id) }).update(
             data,
         );
     },
 
-    updateAssetStatus: async (assetId, status) => {
-        return await db.orm.public.Assets.where({ id: Number(assetId) }).update(
+    updateAssetStatus: async (assetId, status, tx = db) => {
+        return await tx.orm.public.Assets.where({ id: Number(assetId) }).update(
             { status },
         );
     },
 
-    toggleChecklist: async (checklistId, data) => {
-        return await db.orm.public.WorkOrderChecklists.where({
+    toggleChecklist: async (checklistId, data, tx = db) => {
+        return await tx.orm.public.WorkOrderChecklists.where({
             id: Number(checklistId),
         }).update(data);
     },
 
-    createDowntime: async ({ assetId, workOrderId, startedAt }) => {
-        return await db.orm.public.DowntimeEvents.create({
+    createDowntime: async ({ assetId, workOrderId, startedAt }, tx = db) => {
+        return await tx.orm.public.DowntimeEvents.create({
             assetId,
             workOrderId,
             startedAt,
         });
     },
 
-    closeOpenDowntime: async (workOrderId, endedAt) => {
-        const events = await db.orm.public.DowntimeEvents.where({
+    findOpenDowntimeByAsset: async (assetId, tx = db) => {
+        const events = await tx.orm.public.DowntimeEvents.where({
+            assetId: Number(assetId),
+        }).all();
+        return events.find((e) => !e.endedAt) ?? null;
+    },
+
+    closeOpenDowntime: async (workOrderId, endedAt, tx = db) => {
+        const events = await tx.orm.public.DowntimeEvents.where({
             workOrderId: Number(workOrderId),
         }).all();
         for (const ev of events) {
             if (!ev.endedAt) {
-                await db.orm.public.DowntimeEvents.where({ id: ev.id }).update({
+                await tx.orm.public.DowntimeEvents.where({ id: ev.id }).update({
                     endedAt,
                 });
             }
         }
+    },
+
+    // Phiếu EMERGENCY còn sống của thiết bị (tránh IoT sinh trùng phiếu khẩn cấp)
+    findActiveEmergencyByAsset: async (assetId, tx = db) => {
+        const rows = await tx.orm.public.WorkOrders.where({
+            assetId: Number(assetId),
+            woType: "EMERGENCY",
+        })
+            .select("id", "status")
+            .all();
+        return rows.find((r) => ACTIVE_WO_STATUSES.includes(r.status)) ?? null;
     },
 };
 

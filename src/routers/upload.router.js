@@ -24,6 +24,16 @@ const ALLOWED_MIME = [
     "application/pdf",
 ];
 
+const uploadToCloudinary = (buffer) =>
+    new Promise((resolve, reject) => {
+        // upload_stream: không nhân đôi bộ nhớ bằng base64 như trước
+        const stream = cloudinary.uploader.upload_stream(
+            { folder: "risova-cmms", resource_type: "auto" },
+            (err, result) => (err ? reject(err) : resolve(result)),
+        );
+        stream.end(buffer);
+    });
+
 const uploadRouter = express.Router();
 /**
  * @swagger
@@ -89,12 +99,18 @@ uploadRouter.post("/", upload.single("file"), async (req, res, next) => {
 
         const b64 = Buffer.from(req.file.buffer).toString("base64");
         const dataURI = `data:${req.file.mimetype};base64,${b64}`;
-
-        const result = await cloudinary.uploader.upload(dataURI, {
-            folder: "risova-cmms",
-            resource_type: "auto",
-        });
-
+        let result;
+        try {
+            result = await cloudinary.uploader.upload(dataURI, {
+                folder: "risova-cmms",
+                resource_type: "auto",
+            });
+        } catch (err) {
+            throw new AppError(
+                "Không tải được file lên máy chủ lưu trữ, vui lòng thử lại",
+                502,
+            );
+        }
         const resData = responseSuccess(
             { url: result.secure_url, publicId: result.public_id },
             "Tải file lên thành công",

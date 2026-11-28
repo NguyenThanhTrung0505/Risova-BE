@@ -64,104 +64,77 @@ const updateAssetSchema = z.object({
         }),
 });
 
+const idParams = z.object({ id: z.coerce.number().int().positive() });
+const thresholdIdParams = idParams.extend({
+    thresholdId: z.coerce.number().int().positive(),
+});
+const thresholdItem = z.object({
+    metricType: z.string().trim().min(1).max(50),
+    unit: z.string().trim().min(1).max(20),
+    warningLimit: z.coerce.number().finite(),
+    dangerLimit: z.coerce.number().finite(),
+});
+// Ngưỡng cảnh báo phải thấp hơn ngưỡng nguy hiểm (logic IoT so sánh `>=`)
+const warnBelowDanger = (d) => d.warningLimit < d.dangerLimit;
+const warnMsg = {
+    message: "warningLimit phải nhỏ hơn dangerLimit",
+    path: ["warningLimit"],
+};
 const thresholdsSchema = z.object({
-    body: z.object({
-        metricType: z.string().trim().min(1).max(50),
-        unit: z.string().trim().min(1).max(20),
-        warningLimit: z.coerce.number(),
-        dangerLimit: z.coerce.number(),
-    }),
+    params: idParams,
+    body: thresholdItem.refine(warnBelowDanger, warnMsg),
 });
 const thresholdUpdateSchema = z.object({
-    body: z.object({
-        metricType: z.string().trim().min(1).max(50).nullish(),
-        unit: z.string().trim().min(1).max(20).nullish(),
-        warningLimit: z.coerce.number().nullish(),
-        dangerLimit: z.coerce.number().nullish(),
+    params: thresholdIdParams,
+    body: thresholdItem
+        .partial()
+        .refine(
+            (d) =>
+                d.warningLimit === undefined ||
+                d.dangerLimit === undefined ||
+                warnBelowDanger(d),
+            warnMsg,
+        ),
+});
+const thresholdsSchemaArr = z.object({
+    params: idParams,
+    body: z
+        .array(thresholdItem.refine(warnBelowDanger, warnMsg))
+        .max(20)
+        .refine(
+            (arr) => new Set(arr.map((i) => i.metricType)).size === arr.length,
+            { message: "metricType bị khai báo trùng" },
+        ),
+});
+const thresholdDeleteSchema = z.object({ params: thresholdIdParams });
+const idOnlySchema = z.object({ params: idParams });
+const assetCodeSchema = z.object({
+    params: z.object({ assetCode: z.string().trim().min(1).max(50) }),
+});
+const listAssetSchema = z.object({
+    query: z.object({
+        page: z.coerce.number().int().min(1).optional(),
+        pageSize: z.coerce.number().int().min(1).max(200).optional(),
+        limit: z.coerce.number().int().min(1).max(200).optional(),
+        name: z.string().trim().max(150).optional(),
+        assetCode: z.string().trim().max(50).optional(),
+        status: z.enum(ASSET_STATUSES).optional(),
+        priority: z.enum(PRIORITIES).optional(),
+        locationId: z.coerce.number().int().positive().optional(),
+        requiredSpecialtyId: z.coerce.number().int().positive().optional(),
     }),
 });
-
-const thresholdsSchemaArr = z.object({
-    body: z
-        .array(
-            z.object({
-                metricType: z.string().trim().min(1).max(50),
-                unit: z.string().trim().min(1).max(20),
-                warningLimit: z.coerce.number(),
-                dangerLimit: z.coerce.number(),
-            }),
-        )
-        .max(20),
-});
-
 const bomSchema = z.object({
+    params: idParams,
     body: z
         .array(
             z.object({
-                partId: z.coerce.number().int(),
+                partId: z.coerce.number().int().positive(),
                 standardQuantity: z.coerce.number().positive().default(1),
             }),
         )
         .max(200),
 });
-
-// // GET | asset
-// assetRouter.get("/", assetController.getAll);
-// assetRouter.get("/by-code/:assetCode", assetController.getAssetCode);
-// assetRouter.get("/:id", assetController.getOne);
-
-// // POST | asset
-// assetRouter.post(
-//     "/",
-//     authorizeRoles("ADMIN", "MANAGER", "TECHNICIAN"),
-//     validate(createAssetSchema),
-//     assetController.create,
-// );
-
-// // PUT | asset
-// assetRouter.patch(
-//     "/:id",
-//     authorizeRoles("ADMIN", "MANAGER", "TECHNICIAN"),
-//     validate(updateAssetSchema),
-//     assetController.update,
-// );
-
-// // thresholds
-// assetRouter.get("/:id/thresholds", assetController.getThresholds);
-// assetRouter.post(
-//     "/:id/thresholds",
-//     authorizeRoles("ADMIN", "MANAGER", "TECHNICIAN"),
-//     validate(thresholdsSchema),
-//     assetController.createThreshold,
-// );
-// assetRouter.patch(
-//     "/:id/thresholds",
-//     authorizeRoles("ADMIN", "MANAGER", "TECHNICIAN"),
-//     validate(thresholdsSchemaArr),
-//     assetController.setThresholds,
-// );
-// assetRouter.patch(
-//     "/:id/thresholds/:thresholdId",
-//     authorizeRoles("ADMIN", "MANAGER", "TECHNICIAN"),
-//     validate(thresholdUpdateSchema),
-//     assetController.updateThresholds,
-// );
-// assetRouter.delete(
-//     "/:id/thresholds/:thresholdId",
-//     authorizeRoles("ADMIN", "MANAGER", "TECHNICIAN"),
-//     validate(thresholdsSchema),
-//     assetController.deleteThresholds,
-// );
-
-// // bom
-// assetRouter.get("/:id/bom", assetController.getBom);
-// assetRouter.patch(
-//     "/:id/bom",
-//     authorizeRoles("ADMIN", "MANAGER", "TECHNICIAN"),
-//     validate(bomSchema),
-//     assetController.setBom,
-// );
-// GET | asset
 
 /**
  * @swagger
@@ -203,7 +176,7 @@ const bomSchema = z.object({
  *       500:
  *         description: Lỗi máy chủ nội bộ
  */
-assetRouter.get("/", assetController.getAll);
+assetRouter.get("/", validate(listAssetSchema), assetController.getAll);
 
 /**
  * @swagger
@@ -226,7 +199,11 @@ assetRouter.get("/", assetController.getAll);
  *       404:
  *         description: Không tìm thấy thiết bị với mã này
  */
-assetRouter.get("/by-code/:assetCode", assetController.getAssetCode);
+assetRouter.get(
+    "/by-code/:assetCode",
+    validate(assetCodeSchema),
+    assetController.getAssetCode,
+);
 
 /**
  * @swagger
@@ -249,7 +226,7 @@ assetRouter.get("/by-code/:assetCode", assetController.getAssetCode);
  *       404:
  *         description: Không tìm thấy thiết bị
  */
-assetRouter.get("/:id", assetController.getOne);
+assetRouter.get("/:id", validate(idOnlySchema), assetController.getOne);
 
 // POST | asset
 
@@ -480,7 +457,11 @@ assetRouter.patch(
  *       404:
  *         description: Không tìm thấy thiết bị
  */
-assetRouter.get("/:id/thresholds", assetController.getThresholds);
+assetRouter.get(
+    "/:id/thresholds",
+    validate(idOnlySchema),
+    assetController.getThresholds,
+);
 
 /**
  * @swagger
@@ -681,7 +662,7 @@ assetRouter.patch(
 assetRouter.delete(
     "/:id/thresholds/:thresholdId",
     authorizeRoles("ADMIN", "MANAGER", "TECHNICIAN"),
-    validate(thresholdsSchema),
+    validate(thresholdDeleteSchema),
     assetController.deleteThresholds,
 );
 
@@ -708,7 +689,7 @@ assetRouter.delete(
  *       404:
  *         description: Không tìm thấy thiết bị
  */
-assetRouter.get("/:id/bom", assetController.getBom);
+assetRouter.get("/:id/bom", validate(idOnlySchema), assetController.getBom);
 
 /**
  * @swagger

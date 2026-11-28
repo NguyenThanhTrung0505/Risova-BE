@@ -60,10 +60,7 @@ const notificationController = {
     delete: async (req, res, next) => {
         try {
             await notificationService.delete(req.params.id, req.user.id);
-            const resData = responseSuccess(
-                true,
-                "Tất cả thông báo Thông báo đã bị xóa thành công đã được đánh dấu là đã đọc",
-            );
+            const resData = responseSuccess(true, "Đã xóa thông báo");
             res.status(resData.statusCode).json(resData);
         } catch (error) {
             next(error);

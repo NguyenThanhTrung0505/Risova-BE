@@ -12,7 +12,7 @@ const auditController = {
         }
     },
 
-    findById: async (req, res) => {
+    findById: async (req, res, next) => {
         try {
             const { id } = req.params;
             const result = await auditService.findById(id);

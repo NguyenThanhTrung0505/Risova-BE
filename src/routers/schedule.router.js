@@ -8,26 +8,52 @@ import { SCHEDULE_TYPES } from "../common/constants/enums.js";
 const scheduleRouter = express.Router();
 
 const createScheduleSchema = z.object({
-    body: z.object({
-        assetId: z.number().int().positive(),
-        title: z.string().min(3).max(150),
-        scheduleType: z.enum(SCHEDULE_TYPES),
-        assignedSpecialtyId: z.number().int().positive().optional(),
-        frequencyDays: z.number().int().positive().optional(),
-        nextDueDate: z.string().optional(),
-        generateLeadDays: z.number().int().nonnegative().default(7),
-        meterInterval: z.number().positive().optional(),
-        generateLeadMeter: z.number().nonnegative().optional(),
-        estimatedDurationHours: z.number().positive().default(2),
-        parts: z
-            .array(
-                z.object({
-                    partId: z.number().int().positive(),
-                    quantity: z.number().positive(),
-                }),
-            )
-            .optional(),
-    }),
+    body: z
+        .object({
+            assetId: z.number().int().positive(),
+            title: z.string().min(3).max(150),
+            scheduleType: z.enum(SCHEDULE_TYPES),
+            assignedSpecialtyId: z.number().int().positive().optional(),
+            frequencyDays: z.number().int().positive().optional(),
+            nextDueDate: z.string().optional(),
+            generateLeadDays: z.number().int().nonnegative().default(7),
+            meterInterval: z.number().positive().optional(),
+            generateLeadMeter: z.number().nonnegative().optional(),
+            estimatedDurationHours: z.number().positive().default(2),
+            parts: z
+                .array(
+                    z.object({
+                        partId: z.number().int().positive(),
+                        quantity: z.number().positive(),
+                    }),
+                )
+                .optional(),
+        })
+        .superRefine((d, ctx) => {
+            // Khớp CHECK constraint của bảng maintenance_schedules (tránh lỗi 23514 khó hiểu / lịch không bao giờ kích hoạt)
+            const needDays =
+                d.scheduleType === "TIME_BASED" || d.scheduleType === "HYBRID";
+            const needMeter =
+                d.scheduleType === "METER_BASED" || d.scheduleType === "HYBRID";
+            if (needDays && !d.frequencyDays)
+                ctx.addIssue({
+                    code: "custom",
+                    path: ["frequencyDays"],
+                    message: `${d.scheduleType} cần frequencyDays`,
+                });
+            if (needMeter && !d.meterInterval)
+                ctx.addIssue({
+                    code: "custom",
+                    path: ["meterInterval"],
+                    message: `${d.scheduleType} cần meterInterval`,
+                });
+            if (d.nextDueDate && Number.isNaN(Date.parse(d.nextDueDate)))
+                ctx.addIssue({
+                    code: "custom",
+                    path: ["nextDueDate"],
+                    message: "nextDueDate không hợp lệ",
+                });
+        }),
 });
 
 /**

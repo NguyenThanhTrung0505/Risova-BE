@@ -14,7 +14,11 @@ const scheduleController = {
 
     create: async (req, res, next) => {
         try {
-            const data = await scheduleService.createSchedule(req.body);
+            const data = await scheduleService.createSchedule(
+                req.body,
+                req.user,
+                req.ip,
+            );
             const resData = responseSuccess(
                 data,
                 "Tạo lịch bảo dưỡng thành công",

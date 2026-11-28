@@ -19,6 +19,7 @@ const workOrderController = {
         try {
             const data = await workOrderService.getWorkOrderDetail(
                 req.params.id,
+                req.user,
             );
             const resData = responseSuccess(data);
             res.status(resData.statusCode).json(resData);

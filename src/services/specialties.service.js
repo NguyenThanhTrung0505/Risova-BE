@@ -8,14 +8,11 @@ import specialtiesRepository from "../repository/specialties.repository.js";
 const specialtiesService = {
     getAll: async (query) => {
         const { page, limit, offset } = parsePagination(query);
-        const data = await specialtiesRepository.getAll({
-            limit,
-            offset,
-        });
-        if (!data) {
-            throw new AppError("Lỗi hệ thống");
-        }
-        return formatPaginated(data, data.length, page, limit);
+        const [data, total] = await Promise.all([
+            specialtiesRepository.getAll({ limit, offset }),
+            specialtiesRepository.count(),
+        ]);
+        return formatPaginated(data ?? [], total, page, limit);
     },
     createSpecialties: async (data) => {
         const specialties = await specialtiesRepository.createSpecialties(data);

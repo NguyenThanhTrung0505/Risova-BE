@@ -8,17 +8,17 @@ import {
 const failureCodeService = {
     getAll: async (query) => {
         const { page, limit, offset } = parsePagination(query);
-        const all = await failureCodeRepository.findAll({ limit, offset });
-        if (!all) {
-            throw new AppError("Lỗi hệ thống");
-        }
-        return formatPaginated(all, all.length, page, limit);
+        const [all, total] = await Promise.all([
+            failureCodeRepository.findAll({ limit, offset }),
+            failureCodeRepository.count(),
+        ]);
+        return formatPaginated(all ?? [], total, page, limit);
     },
 
     create: async (data) => {
         if (data.code) {
             const code = await failureCodeRepository.findByCode(data.code);
-            if (code) throw new AppError(`Mã ${data.code} đã tồn tại`);
+            if (code) throw new AppError(`Mã ${data.code} đã tồn tại`, 409);
         }
         return await failureCodeRepository.create(data);
     },
@@ -26,6 +26,10 @@ const failureCodeService = {
     update: async (id, data) => {
         const existing = await failureCodeRepository.findById(id);
         if (!existing) throw new NotFoundException("Không tìm mã hỏng");
+        if (data.code && data.code !== existing.code) {
+            const dup = await failureCodeRepository.findByCode(data.code);
+            if (dup) throw new AppError(`Mã ${data.code} đã tồn tại`, 409);
+        }
         await failureCodeRepository.update(id, data);
         return await failureCodeRepository.findById(id);
     },

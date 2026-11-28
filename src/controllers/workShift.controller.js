@@ -72,6 +72,9 @@ const workShiftController = {
             const data = await workShiftService.deleteUserWorkShift({
                 id: req.params.id,
                 userId: req.params.userId,
+                workDate: /^\d{4}-\d{2}-\d{2}$/.test(req.query.workDate ?? "")
+                    ? req.query.workDate
+                    : undefined,
             });
             const resData = responseSuccess(data);
             res.status(resData.statusCode).json(resData);

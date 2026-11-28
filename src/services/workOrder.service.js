@@ -1,5 +1,8 @@
+import crypto from "crypto";
 import workOrderRepository from "../repository/workOrder.repository.js";
 import assetRepository from "../repository/asset.repository.js";
+import scheduleRepository from "../repository/schedule.repository.js";
+import userRepository from "../repository/user.repository.js";
 import {
     AppError,
     ForbiddenException,
@@ -9,9 +12,9 @@ import {
     formatPaginated,
     parsePagination,
 } from "../common/helpers/pagination.helper.js";
-import userRepository from "../repository/user.repository.js";
 import { recordAudit } from "../common/helpers/audit.helper.js";
 import { withTransaction } from "../prisma/withTransaction.js";
+import { db } from "../prisma/db.js";
 import {
     createNotification,
     createNotifications,
@@ -32,10 +35,45 @@ const TRANSITIONS = {
 // Kỹ thuật viên (được giao phiếu) chỉ được chuyển sang các trạng thái này
 const TECHNICIAN_TARGETS = ["IN_PROGRESS", "ON_HOLD", "COMPLETED"];
 
+// Mã phiếu
 const generateWoCode = () => {
     const year = new Date().getFullYear();
-    const rand = Math.floor(100000 + Math.random() * 900000);
-    return `WO-${year}-${rand}`;
+    return `WO-${year}-${crypto.randomInt(100000, 1000000)}`;
+};
+
+const parseDate = (value, field) => {
+    if (value === undefined || value === null || value === "") return null;
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) {
+        throw new AppError(`${field} không phải ngày giờ hợp lệ`, 400);
+    }
+    return d;
+};
+
+const assertTechnician = async (userId) => {
+    const assignee = await userRepository.findById(userId);
+    if (!assignee || !assignee.isActive || assignee.role !== "TECHNICIAN") {
+        throw new AppError(
+            "Người được giao phải là kỹ thuật viên đang hoạt động",
+            400,
+        );
+    }
+    return assignee;
+};
+
+// Trả máy về ACTIVE khi không còn phiếu nào giữ máy ở trạng thái bảo trì/hỏng.
+const releaseAssetIfIdle = async (wo, tx) => {
+    const asset = await assetRepository.findById(wo.assetId, tx);
+    if (!asset || asset.status === "RETIRED" || asset.status === "ACTIVE")
+        return;
+    const others = await workOrderRepository.countOtherBlockingForAsset(
+        wo.assetId,
+        wo.id,
+        tx,
+    );
+    if (others === 0) {
+        await workOrderRepository.updateAssetStatus(wo.assetId, "ACTIVE", tx);
+    }
 };
 
 const workOrderService = {
@@ -60,18 +98,22 @@ const workOrderService = {
             filter.reportedBy = user.id;
         }
 
-        const list = await workOrderRepository.findAll({
-            filter,
-            limit,
-            offset,
-        });
-        const total = await workOrderRepository.count(filter);
+        const [list, total] = await Promise.all([
+            workOrderRepository.findAll({ filter, limit, offset }),
+            workOrderRepository.count(filter),
+        ]);
         return formatPaginated(list, total, page, limit);
     },
 
-    getWorkOrderDetail: async (id) => {
+    getWorkOrderDetail: async (id, user) => {
         const wo = await workOrderRepository.findByIdFull(id);
         if (!wo) throw new NotFoundException("Không tìm thấy phiếu công việc");
+        if (user?.role === "TECHNICIAN" && wo.assignedTo !== user.id)
+            throw new ForbiddenException(
+                "Bạn chỉ được xem phiếu được giao cho mình",
+            );
+        if (user?.role === "STAFF" && wo.reportedBy !== user.id)
+            throw new ForbiddenException("Bạn chỉ được xem phiếu do mình báo");
         return wo;
     },
 
@@ -94,27 +136,26 @@ const workOrderService = {
               }
             : payload;
 
-        const asset = await assetRepository.findById(input.assetId);
+        const scheduledStart = parseDate(
+            input.scheduledStart,
+            "scheduledStart",
+        );
+        const scheduledEnd = parseDate(input.scheduledEnd, "scheduledEnd");
+        if (scheduledStart && scheduledEnd && scheduledEnd < scheduledStart) {
+            throw new AppError("scheduledEnd phải sau scheduledStart", 400);
+        }
+
+        const asset = await assetRepository.findById(
+            input.assetId,
+            externalTx ?? db,
+        );
         if (!asset) throw new NotFoundException("Thiết bị không tồn tại");
         if (asset.status === "RETIRED") {
             throw new AppError("Thiết bị đã ngừng sử dụng", 400);
         }
 
-        // kiểm tra người được giao lệnh việc phải là kỹ thuật viên
-        let assignedTo = payload.assignedTo || null;
-        if (assignedTo) {
-            const assignee = await userRepository.findById(assignedTo);
-            if (
-                !assignee ||
-                !assignee.isActive ||
-                assignee.role !== "TECHNICIAN"
-            ) {
-                throw new AppError(
-                    "Người được giao phải là kỹ thuật viên đang hoạt động",
-                    400,
-                );
-            }
-        }
+        let assignedTo = input.assignedTo || null;
+        if (assignedTo) await assertTechnician(assignedTo);
         let status = assignedTo ? "ASSIGNED" : "OPEN"; // được giao / hoặc chưa giao chưa thì kích hoạt auto-assign
 
         // Kích hoạt Auto-Assign nếu chưa chỉ định thợ
@@ -135,20 +176,16 @@ const workOrderService = {
             title: input.title,
             description: input.description || null,
             woType: input.woType,
-            priority: input.priority,
+            priority: input.priority ?? "MEDIUM",
             status,
             reportedBy: currentUser?.id ?? null,
             assignedTo,
-            scheduledStart: input.scheduledStart
-                ? new Date(input.scheduledStart)
-                : null,
-            scheduledEnd: input.scheduledEnd
-                ? new Date(input.scheduledEnd)
-                : null,
+            scheduledStart,
+            scheduledEnd,
             estimatedCost: input.estimatedCost || null,
         });
 
-        // Phiếu + checklist + giữ chỗ vật tư + trạng thái máy + audit: một transaction
+        // Phiếu + checklist + giữ chỗ vật tư + trạng thái máy + audit + thông báo
         const run = async (tx) => {
             const woData = buildWoData();
             const created = await workOrderRepository.createWorkOrder(
@@ -166,14 +203,21 @@ const workOrderService = {
                     "BROKEN",
                     tx,
                 );
-                await workOrderRepository.createDowntime(
-                    {
-                        assetId: input.assetId,
-                        workOrderId: created.id,
-                        startedAt: new Date(),
-                    },
-                    tx,
-                );
+                const openDowntime =
+                    await workOrderRepository.findOpenDowntimeByAsset(
+                        input.assetId,
+                        tx,
+                    );
+                if (!openDowntime) {
+                    await workOrderRepository.createDowntime(
+                        {
+                            assetId: input.assetId,
+                            workOrderId: created.id,
+                            startedAt: new Date(),
+                        },
+                        tx,
+                    );
+                }
             }
             await recordAudit(
                 {
@@ -205,6 +249,20 @@ const workOrderService = {
                     },
                     tx,
                 );
+            } else {
+                // Không có người nhận việc -> báo quản lý phân công thủ công
+                const managerIds = await userRepository.findManagerIds();
+                await createNotifications(
+                    managerIds,
+                    {
+                        title: "Có phiếu công việc chưa được giao",
+                        body: `Phiếu ${woData.woCode} (${woData.priority}) cần được phân công`,
+                        type: "WO_UNASSIGNED",
+                        refType: "WORK_ORDER",
+                        refId: created.id,
+                    },
+                    tx,
+                );
             }
             return created;
         };
@@ -213,7 +271,7 @@ const workOrderService = {
         if (externalTx) {
             created = await run(externalTx);
         } else {
-            // woCode sinh ngẫu nhiên có thể trùng: thử lại với mã mới
+            // woCode có thể trùng: thử lại với mã mới
             const maxRetries = 4;
             for (let attempt = 0; attempt <= maxRetries; attempt++) {
                 try {
@@ -249,7 +307,6 @@ const workOrderService = {
             laborHours,
         } = payload;
 
-        // ---- Phân quyền theo vai trò ----
         if (!MANAGER_ROLES.includes(actor.role)) {
             if (actor.role !== "TECHNICIAN" || wo.assignedTo !== actor.id) {
                 throw new ForbiddenException(
@@ -262,7 +319,7 @@ const workOrderService = {
                 );
             }
         }
-        // ---- Kiểm tra chuyển trạng thái hợp lệ ----
+
         if (!TRANSITIONS[wo.status]?.includes(status)) {
             throw new AppError(
                 `Không thể chuyển phiếu từ ${wo.status} sang ${status}`,
@@ -282,17 +339,7 @@ const workOrderService = {
                 );
             }
             if (payload.assignedTo) {
-                const assignee = await userRepository.findById(assigneeId);
-                if (
-                    !assignee ||
-                    !assignee.isActive ||
-                    assignee.role !== "TECHNICIAN"
-                ) {
-                    throw new AppError(
-                        "Người được giao phải là kỹ thuật viên đang hoạt động",
-                        400,
-                    );
-                }
+                await assertTechnician(payload.assignedTo);
                 updateData.assignedTo = payload.assignedTo;
             }
         }
@@ -307,7 +354,7 @@ const workOrderService = {
                     400,
                 );
             }
-            updateData.holdReason = holdReason;
+            updateData.holdReason = holdReason.trim();
         }
         if (status === "CANCELLED") {
             if (!cancelReason || !cancelReason.trim()) {
@@ -316,7 +363,7 @@ const workOrderService = {
                     400,
                 );
             }
-            updateData.cancelReason = cancelReason;
+            updateData.cancelReason = cancelReason.trim();
         }
         if (status === "COMPLETED") {
             const uncompleted = wo.checklists.filter((c) => !c.isCompleted);
@@ -339,6 +386,13 @@ const workOrderService = {
         }
 
         await withTransaction(async (tx) => {
+            const fresh = await workOrderRepository.findByIdFull(id, tx);
+            if (!fresh || fresh.status !== wo.status) {
+                throw new AppError(
+                    "Phiếu vừa được người khác cập nhật, vui lòng tải lại",
+                    409,
+                );
+            }
             if (status === "IN_PROGRESS" && wo.asset?.status !== "RETIRED") {
                 await workOrderRepository.updateAssetStatus(
                     wo.assetId,
@@ -383,9 +437,12 @@ const workOrderService = {
                 },
                 tx,
             );
+            const ref = { refType: "WORK_ORDER", refId: wo.id };
+            const managerIds = await userRepository.findManagerIds();
+            const exclude = (ids) => ids.filter((x) => x && x !== actor.id); // không tự báo cho chính mình
+
             if (status === "ASSIGNED") {
                 const newAssignee = updateData.assignedTo ?? wo.assignedTo;
-                // Chỉ thông báo khi thực sự thay đổi người được giao
                 if (newAssignee && newAssignee !== wo.assignedTo) {
                     await createNotification(
                         {
@@ -393,49 +450,82 @@ const workOrderService = {
                             title: "Đơn công việc mới đã được giao",
                             body: `Bạn được giao công việc ${wo.woCode}`,
                             type: "WO_ASSIGNED",
-                            refType: "WORK_ORDER",
-                            refId: wo.id,
+                            ...ref,
                         },
                         tx,
                     );
+                    // Báo cho người bị rút việc
+                    if (wo.assignedTo) {
+                        await createNotification(
+                            {
+                                userId: wo.assignedTo,
+                                title: "Phiếu đã được giao cho người khác",
+                                body: `Phiếu ${wo.woCode} không còn thuộc bạn`,
+                                type: "WO_REASSIGNED",
+                                ...ref,
+                            },
+                            tx,
+                        );
+                    }
                 }
+            }
+            if (status === "IN_PROGRESS" && wo.reportedBy) {
+                await createNotifications(
+                    exclude([wo.reportedBy]),
+                    {
+                        title: "Phiếu đang được xử lý",
+                        body: `Phiếu ${wo.woCode} đã bắt đầu thực hiện`,
+                        type: "WO_IN_PROGRESS",
+                        ...ref,
+                    },
+                    tx,
+                );
             }
             // Thông báo khi Work Order tạm dừng
             if (status === "ON_HOLD") {
                 await createNotifications(
-                    managerIds,
+                    exclude(managerIds),
                     {
                         title: "Phiếu công việc đã tạm dừng",
-                        body: `Phiếu ${wo.woCode} đã tạm dừng. Lý do: ${holdReason}`,
+                        body: `Phiếu ${wo.woCode} đã tạm dừng. Lý do: ${updateData.holdReason}`,
                         type: "WO_ON_HOLD",
-                        refType: "WORK_ORDER",
-                        refId: wo.id,
+                        ...ref,
                     },
                     tx,
                 );
             }
             if (status === "COMPLETED") {
                 await createNotifications(
-                    notifyUserIds,
+                    exclude([...managerIds, wo.reportedBy]),
                     {
                         title: "Phiếu công việc đã hoàn thành",
-                        body: `Phiếu ${wo.woCode} đã hoàn thành`,
+                        body: `Phiếu ${wo.woCode} đã hoàn thành, chờ nghiệm thu`,
                         type: "WO_COMPLETED",
-                        refType: "WORK_ORDER",
-                        refId: wo.id,
+                        ...ref,
                     },
                     tx,
                 );
             }
-            if (status === "CANCELLED" && wo.assignedTo) {
-                await createNotification(
+            if (status === "CLOSED") {
+                await createNotifications(
+                    exclude([wo.assignedTo, wo.reportedBy]),
                     {
-                        userId: wo.assignedTo,
+                        title: "Phiếu công việc đã được nghiệm thu",
+                        body: `Phiếu ${wo.woCode} đã đóng`,
+                        type: "WO_CLOSED",
+                        ...ref,
+                    },
+                    tx,
+                );
+            }
+            if (status === "CANCELLED") {
+                await createNotifications(
+                    exclude([wo.assignedTo, wo.reportedBy]),
+                    {
                         title: "Phiếu công việc đã bị hủy",
-                        body: `Phiếu ${wo.woCode} đã bị hủy. Lý do: ${cancelReason}`,
+                        body: `Phiếu ${wo.woCode} đã bị hủy. Lý do: ${updateData.cancelReason}`,
                         type: "WO_CANCELLED",
-                        refType: "WORK_ORDER",
-                        refId: wo.id,
+                        ...ref,
                     },
                     tx,
                 );
@@ -494,7 +584,7 @@ const workOrderService = {
                 tx,
             );
             // Kiểm tra toàn bộ checklist đã hoàn thành chưa
-            if (payload.isCompleted) {
+            if (payload.isCompleted && !item.isCompleted) {
                 const allCompleted = wo.checklists.every(
                     (c) => c.id === Number(checklistId) || c.isCompleted,
                 );

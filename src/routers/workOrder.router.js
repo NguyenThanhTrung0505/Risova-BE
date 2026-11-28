@@ -264,8 +264,8 @@ workOrderRouter.post("/", validate(createWoSchema), workOrderController.create);
  */
 workOrderRouter.patch(
     "/:id/status",
+    authorizeRoles("ADMIN", "MANAGER", "TECHNICIAN"),
     validate(updateStatusSchema),
-    authorizeRoles("ADMIN", "MANAGER", "TECHNICIAN", "INVENTORY_STAFF"),
     workOrderController.updateStatus,
 );
 /**

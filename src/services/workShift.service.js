@@ -8,14 +8,11 @@ import workShiftRepository from "../repository/workShift.repository.js";
 const workShiftService = {
     getAll: async (query) => {
         const { page, limit, offset } = parsePagination(query);
-        const data = await workShiftRepository.getAll({
-            limit,
-            offset,
-        });
-        if (!data) {
-            throw new AppError("Lỗi hệ thống");
-        }
-        return formatPaginated(data, data.length, page, limit);
+        const [data, total] = await Promise.all([
+            workShiftRepository.getAll({ limit, offset }),
+            workShiftRepository.count(),
+        ]);
+        return formatPaginated(data ?? [], total, page, limit);
     },
     createWorkShift: async (data) => {
         const specialties = await workShiftRepository.createWorkShift(data);
@@ -51,16 +48,11 @@ const workShiftService = {
         const result = await workShiftRepository.findOne(id);
         if (!result) throw new NotFoundException("Ca làm việc không tồn tại");
         const { page, limit, offset } = parsePagination(query);
-        let data = await workShiftRepository.getUserWorkShift({
-            id,
-            limit,
-            offset,
-        });
-        if (!data) {
-            throw new AppError("Lỗi hệ thống");
-        }
-        data.map((item) => delete item.passwordHash);
-        return formatPaginated(data, data.length, page, limit);
+        const [data, total] = await Promise.all([
+            workShiftRepository.getUserWorkShift({ id, limit, offset }),
+            workShiftRepository.countUserWorkShift(id),
+        ]);
+        return formatPaginated(data, total, page, limit);
     },
 
     addUserWorkShift: async ({ id, data }) => {
@@ -71,17 +63,18 @@ const workShiftService = {
             data,
         });
         if (!resData) {
-            throw new AppError("Trùng ca làm việc");
+            throw new AppError("Nhân viên đã được phân ca trong ngày này", 409);
         }
         return true;
     },
 
-    deleteUserWorkShift: async ({ id, userId }) => {
+    deleteUserWorkShift: async ({ id, userId, workDate }) => {
         const result = await workShiftRepository.findOne(id);
         if (!result) throw new NotFoundException("Ca làm việc không tồn tại");
         const resData = await workShiftRepository.deleteUserWorkShift({
             id,
             userId,
+            workDate,
         });
         if (!resData) {
             throw new NotFoundException("Không tìm thấy nhân viên trong ca");

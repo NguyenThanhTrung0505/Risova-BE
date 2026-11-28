@@ -34,7 +34,11 @@ const assetController = {
 
     create: async (req, res, next) => {
         try {
-            const data = await assetService.createAsset(req.body);
+            const data = await assetService.createAsset(
+                req.body,
+                req.user,
+                req.ip,
+            );
             const resData = responseSuccess(
                 data,
                 "Tạo thiết bị thành công",
@@ -51,6 +55,8 @@ const assetController = {
             const data = await assetService.updateAsset(
                 req.params.id,
                 req.body,
+                req.user,
+                req.ip,
             );
             const resData = responseSuccess(
                 data,
@@ -63,7 +69,7 @@ const assetController = {
     },
     getThresholds: async (req, res, next) => {
         try {
-            const data = await assetService.getThresholds(req);
+            const data = await assetService.getThresholds(req.params.id);
             const resData = responseSuccess(data);
             res.status(resData.statusCode).json(resData);
         } catch (error) {
@@ -151,6 +157,7 @@ const assetController = {
                 items: req.body,
                 query: req.query,
                 actor: req.user,
+                ip: req.ip,
             });
             const resData = responseSuccess(data);
             res.status(resData.statusCode).json(resData);

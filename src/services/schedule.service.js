@@ -1,7 +1,11 @@
 import scheduleRepository from "../repository/schedule.repository.js";
 import assetRepository from "../repository/asset.repository.js";
 import workOrderService from "./workOrder.service.js";
-import { NotFoundException } from "../common/helpers/error.helper.js";
+import { NotFoundException, AppError } from "../common/helpers/error.helper.js";
+import { withTransaction } from "../prisma/withTransaction.js";
+import { recordAudit } from "../common/helpers/audit.helper.js";
+import userRepository from "../repository/user.repository.js";
+import { createNotifications } from "../common/helpers/notification.helper.js";
 
 const scheduleService = {
     getAllSchedules: async () => {
@@ -29,34 +33,61 @@ const scheduleService = {
             (payload.meterInterval
                 ? currentMeter + Number(payload.meterInterval)
                 : null);
-
+        if (asset.status === "RETIRED")
+            throw new AppError(
+                "Không thể tạo lịch cho thiết bị đã ngừng sử dụng",
+                400,
+            );
+        if (nextDueDate && Number.isNaN(nextDueDate.getTime()))
+            throw new AppError("nextDueDate không hợp lệ", 400);
         const { parts, ...scheduleFields } = payload;
-        return await scheduleRepository.create(
-            {
-                ...scheduleFields,
-                assignedSpecialtyId:
-                    payload.assignedSpecialtyId || asset.requiredSpecialtyId,
-                nextDueDate,
-                lastPmMeter: currentMeter,
-                nextDueMeter,
-            },
-            parts || [],
-        );
+        const created = await withTransaction(async (tx) => {
+            const schedule = await scheduleRepository.create(
+                {
+                    ...scheduleFields,
+                    assignedSpecialtyId:
+                        payload.assignedSpecialtyId ||
+                        asset.requiredSpecialtyId,
+                    nextDueDate,
+                    lastPmMeter: currentMeter,
+                    nextDueMeter,
+                },
+                parts || [],
+                tx,
+            );
+            await recordAudit(
+                {
+                    userId: actor?.id ?? null,
+                    action: "CREATE_SCHEDULE",
+                    entityType: "MAINTENANCE_SCHEDULE",
+                    entityId: schedule.id,
+                    newValue: {
+                        assetId: payload.assetId,
+                        title: payload.title,
+                        scheduleType: payload.scheduleType,
+                    },
+                    ipAddress: ip,
+                },
+                tx,
+            );
+            return schedule;
+        });
+        return created;
     },
 
     // Quét tất cả lịch bảo dưỡng đến hạn (chạy qua API trigger hoặc cronjob)
     triggerDueSchedules: async (currentUser) => {
-        const schedules = await scheduleRepository.findAll();
+        const [schedules, busyScheduleIds] = await Promise.all([
+            scheduleRepository.findAll(),
+            scheduleRepository.findScheduleIdsWithOpenWorkOrders(),
+        ]);
         const now = new Date();
         const generatedWorkOrders = [];
-
+        const failed = [];
         for (const sch of schedules) {
-            const alreadyHasWo =
-                await scheduleRepository.hasOpenWorkOrderForSchedule(sch.id);
-            if (alreadyHasWo) continue;
-
+            if (busyScheduleIds.has(sch.id)) continue;
+            if (sch.assetStatus === "RETIRED") continue;
             let isDue = false;
-
             // Kiểm tra điều kiện thời gian (TIME_BASED / HYBRID)
             if (sch.nextDueDate) {
                 const leadMs =
@@ -79,8 +110,8 @@ const scheduleService = {
                     isDue = true;
                 }
             }
-
-            if (isDue) {
+            if (!isDue) continue;
+            try {
                 const schParts = await scheduleRepository.getScheduleParts(
                     sch.id,
                 );
@@ -102,12 +133,29 @@ const scheduleService = {
                     currentUser ?? null,
                 );
                 generatedWorkOrders.push(wo);
+            } catch (error) {
+                failed.push({ scheduleId: sch.id, reason: error.message });
             }
         }
-
+        // Báo quản lý nếu có lịch không sinh được phiếu (ví dụ thiếu vật tư) để xử lý thủ công
+        if (failed.length > 0) {
+            const managerIds = await userRepository.findManagerIds();
+            await createNotifications(managerIds, {
+                title: "Không sinh được phiếu bảo dưỡng định kỳ",
+                body: `${failed.length} lịch bảo dưỡng không sinh được phiếu: ${failed
+                    .slice(0, 3)
+                    .map((f) => `#${f.scheduleId} (${f.reason})`)
+                    .join("; ")}`,
+                type: "PM_GENERATION_FAILED",
+                refType: "MAINTENANCE_SCHEDULE",
+                refId: failed[0].scheduleId,
+            });
+        }
         return {
             scannedCount: schedules.length,
             generatedCount: generatedWorkOrders.length,
+            failedCount: failed.length,
+            failed,
             workOrders: generatedWorkOrders,
         };
     },

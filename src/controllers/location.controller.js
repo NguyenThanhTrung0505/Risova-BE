@@ -57,8 +57,8 @@ const locationController = {
 
     delete: async (req, res, next) => {
         try {
-            const data = await locationService.deleteLocation(req.params.id);
-            const resData = responseSuccess("Xóa vị trí thành công");
+            await locationService.deleteLocation(req.params.id);
+            const resData = responseSuccess(null, "Xóa vị trí thành công");
             res.status(resData.statusCode).json(resData);
         } catch (error) {
             next(error);

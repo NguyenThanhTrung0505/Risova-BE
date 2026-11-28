@@ -1,5 +1,6 @@
 import { NotFoundException } from "../common/helpers/error.helper.js";
 import { responseSuccess } from "../common/helpers/response.helper.js";
+import assetRepository from "../repository/asset.repository.js";
 import telemetryService from "../services/telemetry.service.js";
 
 const telemetryController = {

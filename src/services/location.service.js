@@ -61,7 +61,10 @@ const locationService = {
         }
         const checkLocation = await locationRepository.checkLocation(id);
         if (checkLocation) {
-            throw new AppError("Còn vị trí con hoặc thiết bị");
+            throw new AppError(
+                "Còn vị trí con hoặc thiết bị, không thể xóa",
+                409,
+            );
         }
         await locationRepository.delete(id);
         return true;

@@ -1,6 +1,12 @@
 import { db } from "../prisma/db.ts";
 
 const failureCodeRepository = {
+    count: async () => {
+        const r = await db.orm.public.FailureCodes.aggregate((a) => ({
+            total: a.count(),
+        }));
+        return Number(r.total);
+    },
     findAll: async ({ limit, offset }) => {
         return await db.orm.public.FailureCodes.limit(limit)
             .offset(offset)

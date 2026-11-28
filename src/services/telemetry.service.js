@@ -9,15 +9,23 @@ import {
 import { recordAudit } from "../common/helpers/audit.helper.js";
 import { withTransaction } from "../prisma/withTransaction.js";
 import userRepository from "../repository/user.repository.js";
+import workOrderRepository from "../repository/workOrder.repository.js";
 import { createNotifications } from "../common/helpers/notification.helper.js";
 
 const telemetryService = {
-    ingestTelemetry: async (payload, currentUser) => {
-        //body, user
+    ingestTelemetry: async (payloadRaw, currentUser) => {
+        const value = Number(payloadRaw.value);
+        if (!Number.isFinite(value))
+            throw new AppError("Giá trị đo không hợp lệ", 400);
+        const payload = { ...payloadRaw, value };
         const asset = await assetRepository.findById(payload.assetId);
         if (!asset) throw new NotFoundException("Thiết bị không tồn tại");
+        if (asset.status === "RETIRED")
+            throw new AppError(
+                "Thiết bị đã ngừng sử dụng, không nhận dữ liệu cảm biến",
+                400,
+            );
         return await withTransaction(async (tx) => {
-            // lưu vào telemetry_logs
             const log = await telemetryRepository.createLog(
                 {
                     assetId: payload.assetId,
@@ -37,6 +45,7 @@ const telemetryService = {
                 await assetRepository.updateAsset(
                     asset.id,
                     { currentMeter: payload.value },
+                    null,
                     tx,
                 );
             }
@@ -50,21 +59,46 @@ const telemetryService = {
             let triggeredAlert = null;
             let autoWorkOrder = null;
 
-            // có ngưỡng và value > ngưỡng
+            // Giá trị đã về bình thường -> tự đóng cảnh báo đang mở
+            if (threshold && payload.value < Number(threshold.warningLimit)) {
+                const open = await telemetryRepository.findActiveAlert(
+                    asset.id,
+                    threshold.id,
+                    tx,
+                );
+                if (open) {
+                    await telemetryRepository.updateAlert(
+                        open.id,
+                        { status: "RESOLVED", resolvedAt: new Date() },
+                        tx,
+                    );
+                }
+            }
+
             if (threshold && payload.value >= threshold.warningLimit) {
-                // thiết lập level
                 const level =
                     payload.value >= threshold.dangerLimit
                         ? "DANGER"
                         : "WARNING";
-                // check alert đang hoạt động
                 const existingAlert = await telemetryRepository.findActiveAlert(
                     asset.id,
                     threshold.id,
                     tx,
                 );
                 // Tạo phiếu khẩn cấp khi vượt ngưỡng đỏ
-                const createEmergencyWo = () =>
+                const createEmergencyWo = async () => {
+                    // Đã có phiếu khẩn cấp còn sống cho máy này -> dùng lại, không sinh thêm
+                    const active =
+                        await workOrderRepository.findActiveEmergencyByAsset(
+                            asset.id,
+                            tx,
+                        );
+                    if (active) {
+                        return await workOrderRepository.findByIdFull(
+                            active.id,
+                            tx,
+                        );
+                    }
                     workOrderService.createWorkOrder(
                         {
                             assetId: asset.id,
@@ -77,7 +111,7 @@ const telemetryService = {
                         currentUser,
                         { tx },
                     );
-
+                };
                 // chưa alert thì tạo
                 if (!existingAlert) {
                     triggeredAlert = await telemetryRepository.createAlert(
@@ -146,7 +180,7 @@ const telemetryService = {
                     );
                     const managerIds = await userRepository.findManagerIds();
                     const techIds = await userRepository.findTechnicianIds();
-                    const allIds = [...managerIds, ...techIds];
+                    const allIds = [...new Set([...managerIds, ...techIds])];
                     if (allIds.length > 0) {
                         await createNotifications(
                             allIds,
@@ -210,6 +244,15 @@ const telemetryService = {
         if (alert.status === "RESOLVED") {
             throw new AppError("Cảnh báo này đã được xử lý xong", 400);
         }
+        if (status === alert.status) {
+            throw new AppError(`Cảnh báo đã ở trạng thái ${status}`, 400);
+        }
+        if (status === "OPEN") {
+            throw new AppError(
+                "Không thể mở lại cảnh báo đã được tiếp nhận",
+                400,
+            );
+        }
         const updateData = { status };
         if (status === "ACKNOWLEDGED") {
             updateData.acknowledgedBy = userId;
@@ -219,6 +262,14 @@ const telemetryService = {
             updateData.resolvedAt = new Date();
         }
         await telemetryRepository.updateAlert(alertId, updateData);
+        await recordAudit({
+            userId,
+            action: `ALERT_${status}`,
+            entityType: "ALERT",
+            entityId: alertId,
+            oldValue: { status: alert.status },
+            newValue: { status },
+        });
         return { id: Number(alertId), status };
     },
 };

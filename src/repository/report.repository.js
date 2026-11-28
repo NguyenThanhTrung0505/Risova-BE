@@ -1,10 +1,5 @@
 import { db } from "../prisma/db.ts";
 
-// const inRange = (date, from, to) => {
-//     const value = new Date(date);
-//     return value >= from && value <= to;
-// };
-
 const hoursBetween = (start, end) =>
     Math.max(0, new Date(end) - new Date(start)) / 3600000;
 
@@ -15,8 +10,9 @@ const reportRepository = {
             w.createdAt.gte(from).and(w.createdAt.lte(to)),
         ).all(),
 
-    summary: async (from, to) => {
-        const orders = await reportRepository.findOrders(from, to);
+    summary: async (from, to, preloaded) => {
+        const orders =
+            preloaded ?? (await reportRepository.findOrders(from, to));
 
         const completed = orders.filter((w) =>
             ["COMPLETED", "CLOSED"].includes(w.status),
@@ -66,8 +62,9 @@ const reportRepository = {
         };
     },
 
-    pmCompliance: async (from, to) => {
-        const orders = await reportRepository.findOrders(from, to);
+    pmCompliance: async (from, to, preloaded) => {
+        const orders =
+            preloaded ?? (await reportRepository.findOrders(from, to));
         const planned = orders.filter(
             (w) => w.woType === "PREVENTIVE" && w.status !== "CANCELLED",
         );
@@ -77,7 +74,8 @@ const reportRepository = {
         const onTime = done.filter(
             (w) =>
                 !w.scheduledEnd ||
-                new Date(w.actualEnd) <= new Date(w.scheduledEnd),
+                (w.actualEnd &&
+                    new Date(w.actualEnd) <= new Date(w.scheduledEnd)),
         );
 
         return {
@@ -87,8 +85,9 @@ const reportRepository = {
         };
     },
 
-    groupBy: async (column, from, to) => {
-        const orders = await reportRepository.findOrders(from, to);
+    groupBy: async (column, from, to, preloaded) => {
+        const orders =
+            preloaded ?? (await reportRepository.findOrders(from, to));
         const counts = new Map();
 
         for (const order of orders) {
@@ -216,8 +215,9 @@ const reportRepository = {
             .slice(0, limit);
     },
 
-    topFailureCodes: async (from, to, limit) => {
-        const orders = await reportRepository.findOrders(from, to);
+    topFailureCodes: async (from, to, limit, preloaded) => {
+        const orders =
+            preloaded ?? (await reportRepository.findOrders(from, to));
         const filtered = orders.filter((w) => w.failureCodeId);
 
         const ids = [...new Set(filtered.map((w) => w.failureCodeId))];
@@ -252,13 +252,13 @@ const reportRepository = {
             .slice(0, limit);
     },
 
-    technicians: async (from, to) => {
+    technicians: async (from, to, preloaded) => {
         const [users, orders] = await Promise.all([
             db.orm.public.Users.where({
                 role: "TECHNICIAN",
                 isActive: true,
             }).all(),
-            reportRepository.findOrders(from, to),
+            preloaded ?? reportRepository.findOrders(from, to),
         ]);
 
         return users
