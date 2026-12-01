@@ -49,10 +49,10 @@ const alertStatusSchema = z.object({
 });
 /**
  * @swagger
- * /api/telemetry/logs:
+ * /api/device/logs:
  *   post:
  *     summary: Tạo dữ liệu đo lường (telemetry log) thủ công
- *     tags: [Telemetry]
+ *     tags: [Device]
  *     requestBody:
  *       required: true
  *       content:
@@ -99,10 +99,10 @@ telemetryRouter.post(
 );
 /**
  * @swagger
- * /api/telemetry/assets/{assetId}/logs:
+ * /api/iot/assets/{assetId}/logs:
  *   get:
  *     summary: Lấy danh sách lịch sử telemetry log của một thiết bị
- *     tags: [Telemetry]
+ *     tags: [IoT]
  *     parameters:
  *       - in: path
  *         name: assetId
@@ -152,10 +152,10 @@ telemetryRouter.get(
 );
 /**
  * @swagger
- * /api/telemetry/alerts:
+ * /api/iot/alerts:
  *   get:
  *     summary: Lấy danh sách cảnh báo vượt ngưỡng (Telemetry Alerts)
- *     tags: [Telemetry]
+ *     tags: [IoT]
  *     parameters:
  *       - in: query
  *         name: status
@@ -190,10 +190,10 @@ telemetryRouter.get(
 );
 /**
  * @swagger
- * /api/telemetry/alerts/{id}:
+ * /api/iot/alerts/{id}:
  *   patch:
  *     summary: Cập nhật trạng thái cảnh báo
- *     tags: [Telemetry]
+ *     tags: [IoT]
  *     parameters:
  *       - in: path
  *         name: id

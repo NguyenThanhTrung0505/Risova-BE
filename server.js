@@ -41,7 +41,43 @@ const limiter = rateLimit({
 app.use(limiter);
 app.use(morgan("dev"));
 app.use(express.json());
-app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+app.use(
+    "/api-docs",
+    swaggerUi.serve,
+    swaggerUi.setup(swaggerSpec, {
+        swaggerOptions: {
+            tagsSorter: (a, b) => {
+                const order = [
+                    "Auth",
+                    "Users",
+                    "Specialties",
+                    "WorkShifts",
+                    "Notifications",
+                    "Dashboard",
+                    "Iot",
+                    "Assets",
+                    "FailureCodes",
+                    "Upload",
+                    "Locations",
+                    "WorkOrders",
+                    "Schedules",
+                    "Inventory",
+                    "Reports",
+                    "AuditLogs",
+                    "Device",
+                ];
+
+                const indexA = order.indexOf(a);
+                const indexB = order.indexOf(b);
+
+                return (
+                    (indexA === -1 ? Infinity : indexA) -
+                    (indexB === -1 ? Infinity : indexB)
+                );
+            },
+        },
+    }),
+);
 
 app.use("/api", rootRouter);
 app.use(errorHandler);

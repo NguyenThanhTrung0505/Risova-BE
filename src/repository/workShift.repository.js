@@ -36,6 +36,13 @@ const workShiftRepository = {
         }).delete();
     },
 
+    countUserWorkShift: async (id) => {
+        const r = await db.orm.public.UserShifts.where({
+            shiftId: Number(id),
+        }).aggregate((a) => ({ total: a.count() }));
+        return Number(r.total);
+    },
+
     getUserWorkShift: async ({ id, limit, offset }) => {
         const rows = await db.orm.public.UserShifts.where({
             shiftId: Number(id),

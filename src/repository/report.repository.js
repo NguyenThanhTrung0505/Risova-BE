@@ -1,4 +1,5 @@
 import { db } from "../prisma/db.ts";
+import { and } from "@prisma/orm-postgres/orm-client";
 
 const hoursBetween = (start, end) =>
     Math.max(0, new Date(end) - new Date(start)) / 3600000;
@@ -7,7 +8,7 @@ const reportRepository = {
     // Lấy work orders trong khoảng thời gian
     findOrders: async (from, to) =>
         db.orm.public.WorkOrders.where((w) =>
-            w.createdAt.gte(from).and(w.createdAt.lte(to)),
+            and(w.createdAt.gte(from), w.createdAt.lte(to)),
         ).all(),
 
     summary: async (from, to, preloaded) => {
@@ -310,7 +311,7 @@ const reportRepository = {
 
     topConsumedParts: async (from, to, limit) => {
         const transactions = await db.orm.public.InventoryTransactions.where(
-            (t) => t.createdAt.gte(from).and(t.createdAt.lte(to)),
+            (t) => and(t.createdAt.gte(from), t.createdAt.lte(to)),
         ).all();
 
         const issued = transactions.filter(

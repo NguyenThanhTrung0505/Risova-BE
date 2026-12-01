@@ -37,7 +37,7 @@ const uploadToCloudinary = (buffer) =>
 const uploadRouter = express.Router();
 /**
  * @swagger
- * /api/upload:
+ * /api/uploads:
  *   post:
  *     summary: Tải lên tệp tin (Ảnh JPEG, PNG, WEBP, GIF hoặc PDF) lên Cloudinary
  *     tags: [Upload]

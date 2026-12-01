@@ -23,20 +23,20 @@ rootRouter.use("/auth", authRouter);
 rootRouter.use("/device", iotDeviceRouter); // thiết bị IoT gửi số đo bằng x-api-key //done
 
 rootRouter.use(verifyToken);
-rootRouter.use("/", dashboardRouter); // done
-rootRouter.use("/users", userRouter); //done
-rootRouter.use("/specialties", specialtiesRouter); //done
-rootRouter.use("/work-shifts", workShiftRouter); //done
-rootRouter.use("/locations", locationRouter); //done
-rootRouter.use("/failure-codes", failureCodeRouter); //done
-rootRouter.use("/assets", assetRouter); // done
-rootRouter.use("/work-orders", workOrderRouter); //done
-rootRouter.use("/inventory", inventoryRouter); //done
-rootRouter.use("/schedules", scheduleRouter); // done
-rootRouter.use("/iot", telemetryRouter); //done
-rootRouter.use("/reports", reportRouter); // no review
-rootRouter.use("/audit-logs", auditRouter); //done
-rootRouter.use("/notifications", notificationRouter); //done
-rootRouter.use("/uploads", uploadRouter); //done
+rootRouter.use("/dashboard", dashboardRouter);
+rootRouter.use("/users", userRouter);
+rootRouter.use("/specialties", specialtiesRouter);
+rootRouter.use("/work-shifts", workShiftRouter);
+rootRouter.use("/locations", locationRouter);
+rootRouter.use("/failure-codes", failureCodeRouter);
+rootRouter.use("/assets", assetRouter);
+rootRouter.use("/work-orders", workOrderRouter);
+rootRouter.use("/inventory", inventoryRouter);
+rootRouter.use("/schedules", scheduleRouter);
+rootRouter.use("/iot", telemetryRouter);
+rootRouter.use("/reports", reportRouter);
+rootRouter.use("/audit-logs", auditRouter);
+rootRouter.use("/notifications", notificationRouter);
+rootRouter.use("/uploads", uploadRouter);
 
 export default rootRouter;
