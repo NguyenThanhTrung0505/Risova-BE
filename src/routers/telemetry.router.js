@@ -91,7 +91,6 @@ const alertStatusSchema = z.object({
  *         description: Không có quyền truy cập (Yêu cầu ADMIN, MANAGER hoặc TECHNICIAN)
  */
 telemetryRouter.post(
-    //tạo dữ liệu tay
     "/logs",
     authorizeRoles("ADMIN", "MANAGER", "TECHNICIAN"),
     validate(ingestSchema),
@@ -236,7 +235,7 @@ telemetryRouter.patch(
 );
 /**
  * @swagger
- * /api/iot/ingest:
+ * /api/device/ingest:
  *   post:
  *     summary: Nhận dữ liệu đo lường đẩy tự động từ thiết bị IoT
  *     tags: [IoT]
