@@ -80,7 +80,7 @@ const movementSchema = z.object({
  */
 inventoryRouter.get(
     "/parts",
-    authorizeRoles("ADMIN", "MANAGER", "TECHNICIAN", "INVENTORY_STAFF"),
+    // authorizeRoles("ADMIN", "MANAGER", "TECHNICIAN", "INVENTORY_STAFF"),
     inventoryController.getParts,
 );
 /**

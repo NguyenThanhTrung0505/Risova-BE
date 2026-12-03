@@ -46,17 +46,26 @@ const workOrderController = {
         }
     },
 
-    updateStatus: async (req, res, next) => {
+    update: async (req, res, next) => {
         try {
-            const data = await workOrderService.updateStatus(
-                req.params.id,
-                req.body,
-                req.user,
-                req.ip,
-            );
+            const data = req.body.status
+                ? await workOrderService.update(
+                      req.params.id,
+                      req.body,
+                      req.user,
+                      req.ip,
+                  )
+                : await workOrderService.updateContent(
+                      req.params.id,
+                      req.body,
+                      req.user,
+                      req.ip,
+                  );
             const resData = responseSuccess(
                 data,
-                "Cập nhật trạng thái phiếu thành công",
+                req.body.status
+                    ? "Cập nhật trạng thái phiếu thành công"
+                    : "Cập nhật nội dung phiếu thành công",
             );
             res.status(resData.statusCode).json(resData);
         } catch (error) {

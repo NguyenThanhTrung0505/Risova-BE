@@ -18,7 +18,7 @@ const notificationRepository = {
             userId: data.userId,
             title: data.title,
             body: data.body ?? null,
-            type: data.type,
+            _type: data.type,
             refType: data.refType ?? null,
             refId: data.refId ?? null,
             isRead: false,

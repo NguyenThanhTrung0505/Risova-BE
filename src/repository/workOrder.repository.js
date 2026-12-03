@@ -345,6 +345,16 @@ const workOrderRepository = {
         }).update(data);
     },
 
+    createChecklist: async (data, tx = db) => {
+        return await tx.orm.public.WorkOrderChecklists.create(data);
+    },
+
+    deleteChecklist: async (checklistId, tx = db) => {
+        return await tx.orm.public.WorkOrderChecklists.where({
+            id: Number(checklistId),
+        }).delete();
+    },
+
     createDowntime: async ({ assetId, workOrderId, startedAt }, tx = db) => {
         return await tx.orm.public.DowntimeEvents.create({
             assetId,

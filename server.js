@@ -29,7 +29,7 @@ app.use(
 
 const limiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    limit: 500,
+    limit: 3000,
     standardHeaders: true,
     legacyHeaders: false,
     message: {

@@ -11,6 +11,7 @@ import { withTransaction } from "../prisma/withTransaction.js";
 import userRepository from "../repository/user.repository.js";
 import workOrderRepository from "../repository/workOrder.repository.js";
 import { createNotifications } from "../common/helpers/notification.helper.js";
+import workShiftRepository from "../repository/workShift.repository.js";
 
 const telemetryService = {
     ingestTelemetry: async (payloadRaw, currentUser) => {
@@ -99,7 +100,7 @@ const telemetryService = {
                             tx,
                         );
                     }
-                    workOrderService.createWorkOrder(
+                    return await workOrderService.createWorkOrder(
                         {
                             assetId: asset.id,
                             title: `[CẢNH BÁO ĐỎ] ${payload.metricType} vượt ngưỡng (${payload.value} ${payload.unit})`,

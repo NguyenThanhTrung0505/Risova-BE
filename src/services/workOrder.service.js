@@ -132,6 +132,7 @@ const workOrderService = {
                   description: payload.description,
                   woType: payload.woType,
                   priority: payload.priority,
+                  assignedTo: payload.assignedTo,
                   autoAssign: true,
               }
             : payload;
@@ -153,7 +154,6 @@ const workOrderService = {
         if (asset.status === "RETIRED") {
             throw new AppError("Thiết bị đã ngừng sử dụng", 400);
         }
-
         let assignedTo = input.assignedTo || null;
         if (assignedTo) await assertTechnician(assignedTo);
         let status = assignedTo ? "ASSIGNED" : "OPEN"; // được giao / hoặc chưa giao chưa thì kích hoạt auto-assign
@@ -293,7 +293,307 @@ const workOrderService = {
         );
     },
 
-    updateStatus: async (id, payload, actor, ip) => {
+    updateContent: async (id, payload, actor, ip) => {
+        const wo = await workOrderRepository.findByIdFull(id);
+        if (!wo) throw new NotFoundException("Không tìm thấy phiếu công việc");
+
+        const isManager = MANAGER_ROLES.includes(actor.role);
+        const isAssignedTechnician =
+            actor.role === "TECHNICIAN" && wo.assignedTo === actor.id;
+        if (!isManager && !isAssignedTechnician) {
+            throw new ForbiddenException(
+                "Bạn chỉ được cập nhật phiếu được giao cho mình",
+            );
+        }
+
+        const managerOnlyFields = [
+            "title",
+            "assetId",
+            "woType",
+            "priority",
+            "assignedTo",
+            "scheduledStart",
+            "scheduledEnd",
+            "estimatedCost",
+            "checklists",
+        ];
+        if (
+            !isManager &&
+            managerOnlyFields.some((field) =>
+                Object.prototype.hasOwnProperty.call(payload, field),
+            )
+        ) {
+            throw new ForbiddenException(
+                "Chỉ quản lý mới được chỉnh sửa thông tin phân công và kế hoạch",
+            );
+        }
+
+        const contentFields = [
+            "title",
+            "description",
+            "assetId",
+            "woType",
+            "priority",
+            "assignedTo",
+            "scheduledStart",
+            "scheduledEnd",
+            "estimatedCost",
+            "failureCodeId",
+            "rootCause",
+            "resolutionNotes",
+            "laborHours",
+            "checklists",
+        ];
+        if (
+            !contentFields.some((field) =>
+                Object.prototype.hasOwnProperty.call(payload, field),
+            )
+        ) {
+            throw new AppError("Không có nội dung nào được gửi để cập nhật", 400);
+        }
+
+        if (
+            isAssignedTechnician &&
+            ["CLOSED", "CANCELLED"].includes(wo.status)
+        ) {
+            throw new AppError(
+                `Không thể sửa nội dung khi phiếu ở trạng thái ${wo.status}`,
+                400,
+            );
+        }
+
+        const updateData = {};
+        for (const field of [
+            "title",
+            "description",
+            "priority",
+            "failureCodeId",
+            "rootCause",
+            "resolutionNotes",
+            "laborHours",
+            "estimatedCost",
+        ]) {
+            if (Object.prototype.hasOwnProperty.call(payload, field)) {
+                updateData[field] = payload[field];
+            }
+        }
+
+        if (payload.assetId !== undefined && payload.assetId !== wo.assetId) {
+            if (
+                wo.status !== "OPEN" ||
+                wo.scheduleId ||
+                wo.parts.length > 0
+            ) {
+                throw new AppError(
+                    "Chỉ được đổi thiết bị của phiếu OPEN chưa gắn lịch hoặc vật tư",
+                    400,
+                );
+            }
+            const asset = await assetRepository.findById(payload.assetId);
+            if (!asset) throw new NotFoundException("Thiết bị không tồn tại");
+            if (asset.status === "RETIRED") {
+                throw new AppError("Thiết bị đã ngừng sử dụng", 400);
+            }
+            updateData.assetId = payload.assetId;
+        }
+
+        if (payload.woType !== undefined && payload.woType !== wo.woType) {
+            if (
+                wo.status !== "OPEN" ||
+                wo.woType === "EMERGENCY" ||
+                payload.woType === "EMERGENCY"
+            ) {
+                throw new AppError(
+                    "Chỉ được đổi loại công việc của phiếu OPEN không khẩn cấp",
+                    400,
+                );
+            }
+            updateData.woType = payload.woType;
+        }
+
+        if (payload.scheduledStart !== undefined) {
+            updateData.scheduledStart = parseDate(
+                payload.scheduledStart,
+                "scheduledStart",
+            );
+        }
+        if (payload.scheduledEnd !== undefined) {
+            updateData.scheduledEnd = parseDate(
+                payload.scheduledEnd,
+                "scheduledEnd",
+            );
+        }
+        const scheduledStart =
+            updateData.scheduledStart !== undefined
+                ? updateData.scheduledStart
+                : wo.scheduledStart;
+        const scheduledEnd =
+            updateData.scheduledEnd !== undefined
+                ? updateData.scheduledEnd
+                : wo.scheduledEnd;
+        if (scheduledStart && scheduledEnd && scheduledEnd < scheduledStart) {
+            throw new AppError("scheduledEnd phải sau scheduledStart", 400);
+        }
+
+        let nextAssignee = wo.assignedTo;
+        if (payload.assignedTo !== undefined) {
+            nextAssignee = payload.assignedTo;
+            if (nextAssignee) await assertTechnician(nextAssignee);
+            updateData.assignedTo = nextAssignee;
+            if (wo.status === "OPEN" && nextAssignee) {
+                updateData.status = "ASSIGNED";
+            } else if (wo.status === "ASSIGNED" && !nextAssignee) {
+                updateData.status = "OPEN";
+            }
+        }
+
+        const checklistInput = payload.checklists;
+        if (checklistInput !== undefined) {
+            if (!["OPEN", "ASSIGNED", "IN_PROGRESS", "ON_HOLD"].includes(wo.status)) {
+                throw new AppError(
+                    `Không thể sửa checklist khi phiếu ở trạng thái ${wo.status}`,
+                    400,
+                );
+            }
+            const ids = checklistInput
+                .map((item) => item.id)
+                .filter((checklistId) => checklistId !== undefined);
+            if (new Set(ids).size !== ids.length) {
+                throw new AppError("Checklist có ID bị trùng", 400);
+            }
+            if (ids.some((checklistId) => !wo.checklists.some((item) => item.id === checklistId))) {
+                throw new AppError(
+                    "Checklist chứa mục không thuộc phiếu công việc này",
+                    400,
+                );
+            }
+        }
+
+        updateData.updatedAt = new Date();
+        await withTransaction(async (tx) => {
+            const fresh = await workOrderRepository.findByIdFull(id, tx);
+            if (!fresh) throw new NotFoundException("Không tìm thấy phiếu công việc");
+            if (payload.expectedUpdatedAt) {
+                const expected = new Date(payload.expectedUpdatedAt).getTime();
+                const actual = new Date(fresh.updatedAt).getTime();
+                if (expected !== actual) {
+                    throw new AppError(
+                        "Phiếu vừa được người khác cập nhật, vui lòng tải lại",
+                        409,
+                    );
+                }
+            }
+
+            if (Object.keys(updateData).length) {
+                await workOrderRepository.updateWorkOrder(id, updateData, tx);
+            }
+
+            if (checklistInput !== undefined) {
+                const retainedIds = new Set(
+                    checklistInput
+                        .map((item) => item.id)
+                        .filter((checklistId) => checklistId !== undefined),
+                );
+                for (const item of wo.checklists) {
+                    if (!retainedIds.has(item.id)) {
+                        await workOrderRepository.deleteChecklist(item.id, tx);
+                    } else {
+                        await workOrderRepository.toggleChecklist(
+                            item.id,
+                            { stepNumber: item.stepNumber + 1000000 },
+                            tx,
+                        );
+                    }
+                }
+                for (let index = 0; index < checklistInput.length; index++) {
+                    const item = checklistInput[index];
+                    const values = {
+                        stepNumber: index + 1,
+                        taskDescription: item.taskDescription,
+                    };
+                    if (item.id === undefined) {
+                        await workOrderRepository.createChecklist(
+                            { workOrderId: Number(id), ...values },
+                            tx,
+                        );
+                    } else {
+                        await workOrderRepository.toggleChecklist(
+                            item.id,
+                            values,
+                            tx,
+                        );
+                    }
+                }
+            }
+
+            await recordAudit(
+                {
+                    userId: actor.id,
+                    action: "UPDATE_CONTENT",
+                    entityType: "WORK_ORDER",
+                    entityId: wo.id,
+                    oldValue: {
+                        title: wo.title,
+                        description: wo.description,
+                        assetId: wo.assetId,
+                        woType: wo.woType,
+                        priority: wo.priority,
+                        assignedTo: wo.assignedTo,
+                        scheduledStart: wo.scheduledStart,
+                        scheduledEnd: wo.scheduledEnd,
+                        estimatedCost: wo.estimatedCost,
+                        checklists: wo.checklists.map((item) => ({
+                            id: item.id,
+                            stepNumber: item.stepNumber,
+                            taskDescription: item.taskDescription,
+                        })),
+                    },
+                    newValue: {
+                        ...updateData,
+                        ...(checklistInput !== undefined
+                            ? { checklists: checklistInput }
+                            : {}),
+                    },
+                    ipAddress: ip,
+                },
+                tx,
+            );
+
+            if (nextAssignee !== wo.assignedTo) {
+                const ref = { refType: "WORK_ORDER", refId: wo.id };
+                if (nextAssignee) {
+                    await createNotification(
+                        {
+                            userId: nextAssignee,
+                            title: "Đơn công việc mới đã được giao",
+                            body: `Bạn được giao công việc ${wo.woCode}`,
+                            type: "WO_ASSIGNED",
+                            ...ref,
+                        },
+                        tx,
+                    );
+                }
+                if (wo.assignedTo) {
+                    await createNotification(
+                        {
+                            userId: wo.assignedTo,
+                            title: nextAssignee
+                                ? "Phiếu đã được giao cho người khác"
+                                : "Phiếu đã được bỏ phân công",
+                            body: `Phiếu ${wo.woCode} không còn thuộc bạn`,
+                            type: "WO_REASSIGNED",
+                            ...ref,
+                        },
+                        tx,
+                    );
+                }
+            }
+        });
+
+        return await workOrderRepository.findByIdFull(id);
+    },
+
+    update: async (id, payload, actor, ip) => {
         const wo = await workOrderRepository.findByIdFull(id);
         if (!wo) throw new NotFoundException("Không tìm thấy phiếu công việc");
 

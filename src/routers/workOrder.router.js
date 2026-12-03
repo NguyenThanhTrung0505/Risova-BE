@@ -42,17 +42,35 @@ const createWoSchema = z.object({
     }),
 });
 
-const updateStatusSchema = z.object({
+const updateSchema = z.object({
     params: z.object({ id: z.coerce.number().int().positive() }),
     body: z.object({
-        status: z.enum(WO_STATUSES),
-        assignedTo: z.number().int().positive().optional(),
+        status: z.enum(WO_STATUSES).optional(),
+        assignedTo: z.number().int().positive().nullable().optional(),
         holdReason: z.string().optional(),
         cancelReason: z.string().optional(),
-        failureCodeId: z.number().int().positive().optional(),
-        rootCause: z.string().optional(),
-        resolutionNotes: z.string().optional(),
+        failureCodeId: z.number().int().positive().nullable().optional(),
+        rootCause: z.string().nullable().optional(),
+        resolutionNotes: z.string().nullable().optional(),
         laborHours: z.number().nonnegative().optional(),
+        title: z.string().trim().min(3).max(200).optional(),
+        description: z.string().nullable().optional(),
+        assetId: z.number().int().positive().optional(),
+        woType: z.enum(WO_TYPES).optional(),
+        priority: z.enum(PRIORITIES).optional(),
+        scheduledStart: z.string().datetime().nullable().optional(),
+        scheduledEnd: z.string().datetime().nullable().optional(),
+        estimatedCost: z.number().nonnegative().nullable().optional(),
+        checklists: z
+            .array(
+                z.object({
+                    id: z.number().int().positive().optional(),
+                    stepNumber: z.number().int().positive(),
+                    taskDescription: z.string().trim().min(1).max(255),
+                }),
+            )
+            .optional(),
+        expectedUpdatedAt: z.string().datetime().nullable().optional(),
     }),
 });
 
@@ -218,9 +236,9 @@ workOrderRouter.get("/:id", workOrderController.getOne);
 workOrderRouter.post("/", validate(createWoSchema), workOrderController.create);
 /**
  * @swagger
- * /api/work-orders/{id}/status:
+ * /api/work-orders/{id}:
  *   patch:
- *     summary: Cập nhật trạng thái phiếu công việc (Admin / Manager / Technician / Inventory Staff)
+ *     summary: Cập nhật nội dung, checklist hoặc trạng thái phiếu công việc
  *     tags: [WorkOrders]
  *     parameters:
  *       - in: path
@@ -241,6 +259,62 @@ workOrderRouter.post("/", validate(createWoSchema), workOrderController.create);
  *               status:
  *                 type: string
  *                 example: IN_PROGRESS
+ *               title:
+ *                 type: string
+ *                 example: Kiểm tra vòng bi trục chính
+ *               description:
+ *                 type: string
+ *                 nullable: true
+ *               assetId:
+ *                 type: integer
+ *               woType:
+ *                 type: string
+ *                 enum: [PREVENTIVE, REPAIR, EMERGENCY]
+ *               priority:
+ *                 type: string
+ *                 enum: [LOW, MEDIUM, HIGH, CRITICAL]
+ *               assignedTo:
+ *                 type: integer
+ *                 nullable: true
+ *               scheduledStart:
+ *                 type: string
+ *                 format: date-time
+ *                 nullable: true
+ *               scheduledEnd:
+ *                 type: string
+ *                 format: date-time
+ *                 nullable: true
+ *               estimatedCost:
+ *                 type: number
+ *                 nullable: true
+ *               failureCodeId:
+ *                 type: integer
+ *                 nullable: true
+ *               rootCause:
+ *                 type: string
+ *                 nullable: true
+ *               resolutionNotes:
+ *                 type: string
+ *                 nullable: true
+ *               laborHours:
+ *                 type: number
+ *               checklists:
+ *                 type: array
+ *                 description: Gửi danh sách đầy đủ để thêm, sửa, xóa hoặc sắp xếp các bước.
+ *                 items:
+ *                   type: object
+ *                   required: [stepNumber, taskDescription]
+ *                   properties:
+ *                     id:
+ *                       type: integer
+ *                     stepNumber:
+ *                       type: integer
+ *                     taskDescription:
+ *                       type: string
+ *               expectedUpdatedAt:
+ *                 type: string
+ *                 format: date-time
+ *                 nullable: true
  *               note:
  *                 type: string
  *                 example: Đã tiếp nhận phiếu và bắt đầu kiểm tra thiết bị
@@ -263,10 +337,10 @@ workOrderRouter.post("/", validate(createWoSchema), workOrderController.create);
  *         description: Không tìm thấy Work Order
  */
 workOrderRouter.patch(
-    "/:id/status",
+    "/:id",
     authorizeRoles("ADMIN", "MANAGER", "TECHNICIAN"),
-    validate(updateStatusSchema),
-    workOrderController.updateStatus,
+    validate(updateSchema),
+    workOrderController.update,
 );
 /**
  * @swagger
